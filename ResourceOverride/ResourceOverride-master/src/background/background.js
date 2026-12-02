@@ -38,13 +38,16 @@
 
     chrome.runtime.onMessage.addListener(function(request, sender, sendResponse) {
         if (request.action === "saveDomain") {
-            bgapp.mainStorage.put(request.data)
+            // mainStorage.put 是整对象覆盖，缺字段等于删字段，所以写库/写内存前统一补齐。
+            const data = bgapp.util.normalizeDomain(request.data);
+            bgapp.mainStorage.put(data)
                 .then(syncAllInstances)
                 .catch(simpleError);
-            bgapp.ruleDomains[request.data.id] = request.data;
+            bgapp.ruleDomains[data.id] = data;
         } else if (request.action === "getDomains") {
             bgapp.mainStorage.getAll().then(function(domains) {
-                sendResponse(domains || []);
+                // UI 与 content script 必须拿到同一形状的对象。
+                sendResponse((domains || []).map(bgapp.util.normalizeDomain));
             }).catch(simpleError);
         } else if (request.action === "deleteDomain") {
             bgapp.mainStorage.delete(request.id)
@@ -60,8 +63,10 @@
             Promise.all(request.data.map(function(domainData) {
                 // dont overwrite any pre-existing domains.
                 domainData.id = "d" + maxId++;
-                bgapp.ruleDomains[domainData.id] = domainData;
-                return bgapp.mainStorage.put(domainData);
+                // 导入文件可能来自 v1（无 name/env/envLabel），落库前补齐。
+                const data = bgapp.util.normalizeDomain(domainData);
+                bgapp.ruleDomains[data.id] = data;
+                return bgapp.mainStorage.put(data);
             }))
             .then(syncAllInstances)
             .catch(simpleError);
@@ -135,7 +140,9 @@
     bgapp.mainStorage.getAll().then(function(domains) {
         if (domains) {
             domains.forEach(function(domainObj) {
-                bgapp.ruleDomains[domainObj.id] = domainObj;
+                // 老数据（无 name/env/envLabel）在预热时补齐，之后所有读路径形状一致。
+                const data = bgapp.util.normalizeDomain(domainObj);
+                bgapp.ruleDomains[data.id] = data;
             });
         }
     }).catch(simpleError);

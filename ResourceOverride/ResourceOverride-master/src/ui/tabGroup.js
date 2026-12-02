@@ -11,6 +11,104 @@
     let currentAddRuleFunc;
     let currentSaveFunc;
 
+    const ENV_NAMES = {
+        dev: "开发",
+        test: "测试",
+        daily: "日常",
+        pre: "预发",
+        prod: "生产",
+        "private": "私有"
+    };
+
+    let currentEnvDomain;
+    let currentEnvSaveFunc;
+    let currentEnvBadge;
+
+    /* 环境以两个隐藏控件（.domainEnvSelect / .domainEnvLabelInput）为唯一真相。
+       返回徽章展示用的 key（用于配色）+ 文本。 */
+    function getEnvData(domain) {
+        const env = domain.find(".domainEnvSelect").val() || "";
+        const envLabel = (domain.find(".domainEnvLabelInput").val() || "").trim();
+
+        // env 为空但存了自定义名（手改 JSON / 降级数据）：按 custom 展示，不吞原文
+        if (!env) {
+            return envLabel ? {key: "custom", text: envLabel} : {key: "", text: "未设置"};
+        }
+        if (env === "custom") {
+            return {key: "custom", text: envLabel || "自定义"};
+        }
+        return {key: env, text: ENV_NAMES[env] || env};
+    }
+
+    function refreshEnvBadge(domain) {
+        const data = getEnvData(domain);
+        domain.find(".env-badge")
+            .text(data.text)
+            .attr("data-env", data.key)
+            .attr("aria-label", "环境：" + data.text + "，点击切换");
+    }
+
+    function positionEnvPop(badgeEl) {
+        const rect = badgeEl.getBoundingClientRect();
+        ui.envPop.css({
+            top: rect.bottom + 6 + "px",
+            left: rect.left + "px"
+        });
+
+        const popRect = ui.envPop[0].getBoundingClientRect();
+        if (popRect.right > window.innerWidth - 8) {
+            ui.envPop.css("left", Math.max(8, window.innerWidth - 8 - popRect.width) + "px");
+        }
+        if (popRect.bottom > window.innerHeight - 8) {
+            ui.envPop.css("top", Math.max(8, rect.top - popRect.height - 6) + "px");
+        }
+    }
+
+    function hideEnvPop() {
+        if (ui.envPop.is(":visible")) {
+            ui.envPop.hide();
+        }
+        if (currentEnvBadge) {
+            currentEnvBadge.setAttribute("aria-expanded", "false");
+        }
+        currentEnvDomain = null;
+        currentEnvSaveFunc = null;
+        currentEnvBadge = null;
+    }
+
+    function showEnvPop(domain, saveFunc, badgeEl) {
+        currentEnvDomain = domain;
+        currentEnvSaveFunc = saveFunc;
+        currentEnvBadge = badgeEl;
+
+        const env = domain.find(".domainEnvSelect").val() || "";
+        ui.envPop.find(".envPop-custom").toggleClass("is-open", env === "custom");
+        ui.envPop.find(".envPopCustomInput").val(domain.find(".domainEnvLabelInput").val() || "");
+        ui.envPop.find(".envPop-item").each(function() {
+            const isCurrent = ($(this).attr("data-env") || "") === env;
+            $(this).toggleClass("is-current", isCurrent)
+                .attr("aria-selected", isCurrent ? "true" : "false");
+        });
+
+        ui.envPop.show();
+        positionEnvPop(badgeEl);
+        badgeEl.setAttribute("aria-expanded", "true");
+    }
+
+    /* 只允许在用户操作路径调用：会触发 saveFunc（debounce 后落库）。
+       初始渲染路径禁止调用，否则每渲染一张卡就写一次库。 */
+    function applyEnv(env, envLabel) {
+        if (!currentEnvDomain) {
+            return;
+        }
+        currentEnvDomain.find(".domainEnvSelect").val(env);
+        currentEnvDomain.find(".domainEnvLabelInput").val(envLabel || "");
+        refreshEnvBadge(currentEnvDomain);
+        if (currentEnvSaveFunc) {
+            currentEnvSaveFunc();
+        }
+    }
+
     function positionRuleDropdown(addBtn) {
         const offset = addBtn.offset();
         ui.addRuleDropdown.css({
@@ -93,6 +191,9 @@
 
         return {
             id: domain[0].id,
+            name: (domain.find(".domainNameInput").val() || "").trim(),
+            env: domain.find(".domainEnvSelect").val() || "",
+            envLabel: (domain.find(".domainEnvLabelInput").val() || "").trim(),
             matchUrl: domain.find(".domainMatchInput").val(),
             rules: rules,
             on: domain.find(".onoffswitch")[0].isOn
@@ -107,6 +208,10 @@
         const domainMatchInput = domain.find(".domainMatchInput");
         const onOffBtn = domain.find(".onoffswitch");
         const deleteBtn = domain.find(".deleteBtn");
+        const domainNameInput = domain.find(".domainNameInput");
+        const envSelect = domain.find(".domainEnvSelect");
+        const envLabelInput = domain.find(".domainEnvLabelInput");
+        const envBadge = domain.find(".env-badge");
         const rules = savedData.rules || [];
 
         const id = savedData.id || util.getNextId($(".domainContainer"), "d");
@@ -131,6 +236,10 @@
         mvRules.onMove(saveFunc);
 
         domainMatchInput.val(savedData.matchUrl || "");
+        domainNameInput.val(savedData.name || "");
+        envSelect.val(savedData.env || "");
+        envLabelInput.val(savedData.envLabel || "");
+        refreshEnvBadge(domain);
         onOffBtn[0].isOn = savedData.on === false ? false : true;
 
         if (savedData.on === false) {
@@ -147,6 +256,26 @@
         });
 
         domainMatchInput.on("keyup", saveFunc);
+        domainNameInput.on("keyup", saveFunc);
+        envLabelInput.on("keyup", saveFunc);
+
+        // 直接改 select（脚本化/调试）也要能刷新徽章并落库；
+        // 走气泡选择时不触发 change，避免一次操作写两次
+        envSelect.on("change", function() {
+            refreshEnvBadge(domain);
+            saveFunc();
+        });
+
+        envBadge.on("click", function(e) {
+            e.stopPropagation();
+            if (ui.envPop.is(":visible") && currentEnvBadge === this) {
+                hideEnvPop();
+                return;
+            }
+            hideEnvPop();
+            showEnvPop(domain, saveFunc, this);
+        });
+
         onOffBtn.on("click change", function() {
             domain.toggleClass("disabled", !onOffBtn[0].isOn);
             saveFunc();
@@ -187,9 +316,54 @@
         currentAddRuleFunc(app.createHeaderRuleMarkup({}, currentSaveFunc));
     });
 
+    /* ---------- 环境气泡（单例，按需定位） ---------- */
+
+    ui.envPop.on("click", function(e) {
+        e.stopPropagation();
+    });
+
+    ui.envPop.on("click", ".envPop-item", function() {
+        const env = $(this).attr("data-env");
+        if (env === "custom") {
+            ui.envPop.find(".envPop-custom").addClass("is-open");
+            ui.envPop.find(".envPopCustomInput").trigger("focus");
+            return;
+        }
+        applyEnv(env, "");
+        hideEnvPop();
+    });
+
+    ui.envPop.on("click", ".envPopCustomOk", function() {
+        const value = (ui.envPop.find(".envPopCustomInput").val() || "").trim();
+        applyEnv("custom", value);
+        hideEnvPop();
+    });
+
+    ui.envPop.on("keydown", ".envPopCustomInput", function(e) {
+        if (e.key === "Enter") {
+            e.preventDefault();
+            ui.envPop.find(".envPopCustomOk").trigger("click");
+        }
+    });
+
+    $(window).on("keydown", function(e) {
+        if (e.key === "Escape") {
+            hideEnvPop();
+        }
+    });
+
+    $(window).on("click", function(e) {
+        if (!$(e.target).closest("#envPop").length && !$(e.target).closest(".env-badge").length) {
+            hideEnvPop();
+        }
+    });
+
     $(window).on("resize", function() {
         if (currentAddRuleBtn) {
             positionRuleDropdown(currentAddRuleBtn);
+        }
+        if (currentEnvBadge) {
+            positionEnvPop(currentEnvBadge);
         }
     });
 

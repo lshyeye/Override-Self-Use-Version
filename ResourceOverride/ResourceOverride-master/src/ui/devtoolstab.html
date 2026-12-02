@@ -3,7 +3,7 @@
 <html>
 <head>
 <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
-<title>Resource Override</title>
+<title>Resource Override-LSH</title>
 <link rel="stylesheet" type="text/css" href="css/style.css">
 <link rel="stylesheet" type="text/css" href="css/on-off-switch.css">
 </head>
@@ -24,19 +24,30 @@
 <template id="domainTemplate">
     <div class="domainContainer">
         <div class="domainHeader">
-            <div class="domainText">
-                Tab URL:
+            <div class="domain-head__top">
+                <input type="input" class="domainNameInput" placeholder="未命名分组">
+                <span class="domain-head__grow"></span>
+                <button type="button" class="env-badge" data-env-badge data-env="" aria-haspopup="listbox" aria-expanded="false" aria-label="环境：未设置，点击切换">未设置</button>
+                <div class="switch"></div>
+                <button class="deleteBtn btn sym-btn" aria-label="删除分组">&#215</button>
             </div>
-            <div class="domain">
+            <div class="domain-head__url">
+                <span class="domain-url-label">Tab URL</span>
                 <input type="input" class="domainMatchInput" placeholder="Tab Match URL">
-            </div>
-            <div class="addRule">
                 <button class="btn addRuleBtn">Add Rule</button>
             </div>
-            <div class="switch"></div>
-            <div class="delete">
-                <button class="deleteBtn btn sym-btn">&#215</button>
-            </div>
+            <!-- 数据载体：真实控件，clip 隐藏。getDomainData / createDomainMarkup 直接读写这两个节点 -->
+            <select class="domainEnvSelect clip-offscreen" tabindex="-1" aria-hidden="true" aria-label="环境（数据字段）">
+                <option value="">未标注</option>
+                <option value="dev">开发</option>
+                <option value="test">测试</option>
+                <option value="daily">日常</option>
+                <option value="pre">预发</option>
+                <option value="prod">生产</option>
+                <option value="private">私有</option>
+                <option value="custom">自定义</option>
+            </select>
+            <input type="input" class="domainEnvLabelInput clip-offscreen" tabindex="-1" aria-hidden="true" placeholder="自定义环境名" aria-label="自定义环境名（数据字段）">
         </div>
         <div class="overrideRules">
 
@@ -192,6 +203,14 @@
     <div class="optionsBtnContainer"><button id="optionsBtn" class="btn">Options</button></div>
     <div class="helpBtnContainer"><button id="helpBtn" class="btn">Help</button></div>
 
+    <!-- 全局总开关：S1 只落 DOM，读写逻辑在 S2/S5 -->
+    <div class="masterSwitchWrap">
+        <span id="masterLabel" class="masterSwitchLabel">全局代理</span>
+        <button id="masterSwitch" class="masterSwitchBtn" type="button" role="switch" aria-checked="true" aria-label="全局代理总开关">
+            <span class="masterSwitchKnob"></span>
+        </button>
+    </div>
+
     <div id="optionsPopOver">
         <div class="optionRow">
             <div class="optionText">Show DevTools Tab:</div>
@@ -225,6 +244,24 @@
     <button id="addFileRuleBtn" class="btn" title="Redirect resources to a file you make">URL <span>&rarr;</span> File</button>
     <button id="addInjectRuleBtn" class="btn" title="Inject content on a page">Inject File</button>
     <button id="addHeaderRuleBtn" class="btn" title="Modify request or response headers">Change Headers</button>
+</div>
+
+<!-- 环境选择气泡：单例，按需定位到被点击的徽章下方 -->
+<div id="envPop" class="envPop" role="listbox" aria-label="选择环境">
+    <div class="envPop-title">环境 / 版本</div>
+    <button type="button" class="envPop-item" role="option" data-env="dev">开发</button>
+    <button type="button" class="envPop-item" role="option" data-env="test">测试</button>
+    <button type="button" class="envPop-item" role="option" data-env="daily">日常</button>
+    <button type="button" class="envPop-item" role="option" data-env="pre">预发</button>
+    <button type="button" class="envPop-item" role="option" data-env="prod">生产</button>
+    <button type="button" class="envPop-item" role="option" data-env="private">私有</button>
+    <button type="button" class="envPop-item" role="option" data-env="">未标注</button>
+    <div class="envPop-sep"></div>
+    <button type="button" class="envPop-item" role="option" data-env="custom">自定义…</button>
+    <div class="envPop-custom">
+        <input type="input" class="envPopCustomInput" placeholder="如：灰度 / 私有化" aria-label="自定义环境名称">
+        <button type="button" class="btn envPopCustomOk">确定</button>
+    </div>
 </div>
 
 <div id="editorOverlay" class="overlay">
