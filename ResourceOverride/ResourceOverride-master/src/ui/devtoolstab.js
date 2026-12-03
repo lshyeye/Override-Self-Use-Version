@@ -16,6 +16,10 @@
     /* 全局总开关 / 环境筛选：都是内存态，筛选不落库 */
     app.overridesPaused = false;
     app.envFilter = "all";
+    /* 后台是否已实现全局开关协议。background.js 对所有 action 无条件 return true，
+       未知 action 的回调永远不会到达（不是“立即回调 undefined”），所以必须靠
+       “探测 + 超时”判断，不能靠回调延迟。未探到时不允许点击、也不挂长轮询。 */
+    app.globalProbeOk = false;
 
     const ENV_ORDER = ["dev", "test", "daily", "pre", "prod", "private"];
     const ENV_LABELS = {
@@ -121,14 +125,74 @@
     function setupGlobalSyncConnection() {
         const started = Date.now();
         chrome.runtime.sendMessage({action: "syncGlobalMe"}, function(state) {
+            // 广播时若后台恰好重启，回调可能是 undefined —— 拿不到就不动 UI，
+            // 绝不能当成 paused:false，否则会闪一下“恢复”
             if (state && typeof state.paused === "boolean") {
                 applyPausedUI(state.paused);
             }
-            // 兜底：若该通道尚未实现（立即回调且无 payload），退化成 1s 轮询，
-            // 避免自我续约变成死循环。
+            // 真长轮询不会空转；这条只在通道异常地“立即回调”时降频，防打满浏览器
             const elapsed = Date.now() - started;
             const wait = (elapsed < 100 && !state) ? 1000 : 0;
             setTimeout(setupGlobalSyncConnection, wait);
+        });
+    }
+
+    /* 后台未实现全局开关协议时的降级：禁用开关，点击给明确提示，不假装能暂停 */
+    function markGlobalUnsupported() {
+        app.globalProbeOk = false;
+        const sw = document.getElementById("masterSwitch");
+        const wrap = document.querySelector(".masterSwitchWrap");
+        if (sw) {
+            sw.disabled = true;
+            sw.setAttribute("aria-disabled", "true");
+            sw.title = "后台未响应全局开关，请到 chrome://extensions 重载扩展";
+        }
+        if (wrap) {
+            wrap.classList.add("is-unsupported");
+        }
+    }
+
+    /* 先探到 {paused:boolean} 再挂长轮询：旧后台下不会留下永不回收的挂起消息 */
+    function setupGlobalSwitch() {
+        const timer = setTimeout(function() {
+            if (!app.globalProbeOk) {
+                markGlobalUnsupported();
+            }
+        }, 1500);
+
+        chrome.runtime.sendMessage({action: "getGlobalOverride"}, function(state) {
+            clearTimeout(timer);
+            if (!state || typeof state.paused !== "boolean") {
+                markGlobalUnsupported();
+                return;
+            }
+            app.globalProbeOk = true;
+            applyPausedUI(state.paused);
+            setupGlobalSyncConnection();
+        });
+
+        ui.masterSwitch.on("click", function() {
+            if (!app.globalProbeOk) {
+                util.showToast("全局开关的后台通道未就绪，请重载扩展后再试");
+                return;
+            }
+            const paused = !app.overridesPaused;
+            applyPausedUI(paused);                      // 乐观更新
+            chrome.runtime.sendMessage({action: "setGlobalOverride", paused: paused}, function(res) {
+                if (res && typeof res.paused === "boolean" && res.paused !== paused) {
+                    applyPausedUI(res.paused);          // 以服务端为准纠正
+                }
+            });
+        });
+
+        // 页面休眠 / 长轮询漏事件时兜底
+        window.addEventListener("focus", function() {
+            if (!app.globalProbeOk) { return; }
+            chrome.runtime.sendMessage({action: "getGlobalOverride"}, function(state) {
+                if (state && typeof state.paused === "boolean") {
+                    applyPausedUI(state.paused);
+                }
+            });
         });
     }
 
@@ -268,13 +332,13 @@
             return !$(this).hasClass("disabled");
         }).length;
 
-        if (app.overridesPaused) {
-            statEl.textContent = total + " 个分组 · 全部暂停";
-        } else if (app.envFilter === "all") {
-            statEl.textContent = total + " 个分组 · " + activeRules + " 条规则生效";
-        } else {
-            statEl.textContent = "筛选中 " + visible + " / " + total + " 个分组 · " + activeRules + " 条规则生效";
-        }
+        // 两段拼接：范围（分组数 / 筛选中 n/N）+ 状态（生效数 / 全部暂停）。
+        // 暂停时也要保留“筛选中”信息，否则暂停+筛选下就看不到过滤结果了。
+        const scope = (app.envFilter === "all")
+            ? (total + " 个分组")
+            : ("筛选中 " + visible + " / " + total + " 个分组");
+        const status = app.overridesPaused ? "全部暂停" : (activeRules + " 条规则生效");
+        statEl.textContent = scope + " · " + status;
     }
 
     function refreshAll() {
@@ -343,28 +407,8 @@
         watchDomains();
         setupHdrTracking();
 
-        /* ---- 全局总开关 ---- */
-        chrome.runtime.sendMessage({action: "getGlobalOverride"}, function(state) {
-            applyPausedUI(state && state.paused);
-        });
-        setupGlobalSyncConnection();
-
-        ui.masterSwitch.on("click", function() {
-            const paused = !app.overridesPaused;
-            applyPausedUI(paused);                      // 乐观更新
-            chrome.runtime.sendMessage({action: "setGlobalOverride", paused: paused}, function(res) {
-                if (res && res.paused !== paused) {     // 以服务端为准纠正
-                    applyPausedUI(res.paused);
-                }
-            });
-        });
-
-        // 页面休眠/长轮询漏事件时兜底
-        window.addEventListener("focus", function() {
-            chrome.runtime.sendMessage({action: "getGlobalOverride"}, function(state) {
-                if (state) { applyPausedUI(state.paused); }
-            });
-        });
+        /* ---- 全局总开关：探测 → 挂长轮询 → 绑定点击/焦点兜底 ---- */
+        setupGlobalSwitch();
 
         /* ---- 环境筛选（委托，chips 会被重建） ---- */
         $(document).on("click", "#envChips .chip", function() {
