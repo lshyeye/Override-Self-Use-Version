@@ -346,10 +346,13 @@
        环境筛选（纯视图过滤：只改 display，绝不碰开关、绝不落库）
        ================================================================== */
 
-    /* 一个分组归到哪个筛选项：
-       "" → 未标注；custom + 有 label → "custom:灰度"；custom 无 label → "custom"；其余 → 预设 key */
+    /* 一个分组归到哪个筛选项。必须与 tabGroup.getEnvData（徽章展示）保持同一套归类：
+       - env 空 + 有 label（手改 JSON / 降级数据）→ "custom:<label>"，徽章也显示该 label，
+         不能再归到未标注，否则出现"徽章写开发、却在未标注筛选里"的错位
+       - env 空 + 无 label → "" 未标注
+       - custom + 有 label → "custom:灰度"；custom 无 label → "custom"；其余 → 预设 key */
     function keyOfGroup(env, envLabel) {
-        if (!env) { return ""; }
+        if (!env) { return envLabel ? "custom:" + envLabel : ""; }
         if (env === "custom") {
             return envLabel ? "custom:" + envLabel : "custom";
         }
