@@ -35,6 +35,8 @@
     let statEl = null;
     let emptyEl = null;
     let observerTimer = null;
+    let globalProbeTimer = null;
+    let globalSyncStarted = false;
 
     function renderData() {
         app.files = {};
@@ -412,8 +414,45 @@
         watchDomains();
         setupHdrTracking();
 
-        /* ---- 全局总开关：探测 → 挂长轮询 → 绑定点击/焦点兜底 ---- */
-        setupGlobalSwitch();
+        /* ---- 全局总开关 ----
+           click 只在这里绑一次（探测函数可重入，绑在里面会重复触发） */
+        probeGlobalSwitch();
+
+        ui.masterSwitch.on("click", function() {
+            if (!app.globalProbeOk) {
+                return;                             // 降级态由 wrap 上的提示接管
+            }
+            const paused = !app.overridesPaused;
+            applyPausedUI(paused);                  // 乐观更新
+            chrome.runtime.sendMessage({action: "setGlobalOverride", paused: paused}, function(res) {
+                if (res && typeof res.paused === "boolean" && res.paused !== paused) {
+                    applyPausedUI(res.paused);      // 以服务端为准纠正
+                }
+            });
+        });
+
+        // 降级时按钮是 pointer-events:none，点击落到父级，在这里给出解释
+        const masterWrap = document.querySelector(".masterSwitchWrap");
+        if (masterWrap) {
+            masterWrap.addEventListener("click", function() {
+                if (!app.globalProbeOk) {
+                    util.showToast("全局开关的后台通道未就绪，请重载扩展后再试");
+                }
+            });
+        }
+
+        // 页面休眠 / 长轮询漏事件时兜底；降级状态下再探一次（后台可能只是还在加载）
+        window.addEventListener("focus", function() {
+            if (!app.globalProbeOk) {
+                probeGlobalSwitch();
+                return;
+            }
+            chrome.runtime.sendMessage({action: "getGlobalOverride"}, function(state) {
+                if (state && typeof state.paused === "boolean") {
+                    applyPausedUI(state.paused);
+                }
+            });
+        });
 
         /* ---- 环境筛选（委托，chips 会被重建） ---- */
         $(document).on("click", "#envChips .chip", function() {

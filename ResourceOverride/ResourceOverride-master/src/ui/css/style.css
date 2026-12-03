@@ -361,23 +361,25 @@ input[type="checkbox"] {
     box-shadow: 0 1px 2px rgba(15, 23, 42, .15);
 }
 
-/* 后台未实现全局开关协议时的降级态（devtoolstab.js 的 markGlobalUnsupported） */
+/* 后台未实现全局开关协议时的降级态（devtoolstab.js 的 markGlobalUnsupported）。
+   不用原生 disabled：那样 click 不会派发，提示触达不了。
+   这里用 pointer-events:none 把点击让给父级 .masterSwitchWrap，由它弹提示。 */
 .masterSwitchWrap.is-unsupported {
     opacity: .55;
+    cursor: not-allowed;
 }
 
+.masterSwitchBtn.is-unsupported,
+#masterSwitch.is-unsupported,
 .masterSwitchBtn[disabled],
 #masterSwitch[disabled] {
-    cursor: not-allowed;
     background: #E2E8F0;
     box-shadow: inset 0 0 0 1.5px #CBD5E1;
+    pointer-events: none;
 }
 
-.masterSwitchBtn[disabled]:hover,
-#masterSwitch[disabled]:hover {
-    background: #E2E8F0;
-}
-
+.masterSwitchBtn.is-unsupported .masterSwitchKnob,
+#masterSwitch.is-unsupported .masterSwitchKnob,
 .masterSwitchBtn[disabled] .masterSwitchKnob,
 #masterSwitch[disabled] .masterSwitchKnob {
     background: #FFFFFF;
