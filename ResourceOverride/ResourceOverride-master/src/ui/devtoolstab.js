@@ -404,7 +404,7 @@
             html += chipMarkup(key, keyLabel(key), counts[key] || 0, true);
         });
         html += '<button type="button" class="chip chip--add" data-act="env-add"' +
-            ' aria-label="添加环境筛选项">\uff0b</button>';
+            ' title="新增环境筛选项" aria-label="新增环境筛选项">\uff0b \u73af\u5883</button>';
         box.innerHTML = html;
     }
 
@@ -447,7 +447,15 @@
         const counts = getEnvCounts();
         const available = availableEnvKeys();
 
-        let html = '<div class="env-add-pop__title">可添加的环境</div>';
+        // 新建区放最前：用户反馈"找不到新建入口"，藏在列表底部等于没有
+        let html = '<div class="env-add-pop__title">新建自定义环境</div>' +
+            '<div class="env-add-pop__new">' +
+            '<input type="input" class="env-add-pop__input" placeholder="如：灰度" aria-label="新建环境名称">' +
+            '<button type="button" class="btn env-add-pop__ok" data-add-custom="1">添加</button>' +
+            '</div>' +
+            '<div class="env-add-pop__sep"></div>' +
+            '<div class="env-add-pop__title">可添加的环境</div>';
+
         if (available.length) {
             available.forEach(function(key) {
                 html += '<button type="button" class="env-add-pop__row" data-add-env="' + key + '">' +
@@ -458,11 +466,6 @@
             html += '<div class="env-add-pop__empty">全部环境已在筛选栏中</div>';
         }
 
-        html += '<div class="env-add-pop__sep"></div>' +
-            '<div class="env-add-pop__new">' +
-            '<input type="input" class="env-add-pop__input" placeholder="新建环境，如：灰度" aria-label="新建环境名称">' +
-            '<button type="button" class="btn env-add-pop__ok" data-add-custom="1">添加</button>' +
-            '</div>';
         pop.innerHTML = html;
         return pop;
     }
@@ -485,6 +488,26 @@
         pop.classList.add("is-open");
         positionAddPop(pop, anchor);
         app.addPopAnchor = anchor;
+
+        // 点开即可直接打字：聚焦新建输入框
+        const input = pop.querySelector(".env-add-pop__input");
+        if (input) {
+            try {
+                input.focus({preventScroll: true});
+            } catch (e) {
+                input.focus();
+            }
+            // 极端情况下（元素刚由 visibility:hidden 转为可见）首帧聚焦会失败，补一次
+            if (document.activeElement !== input && window.requestAnimationFrame) {
+                window.requestAnimationFrame(function() {
+                    try {
+                        input.focus({preventScroll: true});
+                    } catch (e) {
+                        input.focus();
+                    }
+                });
+            }
+        }
     }
 
     function closeAddPop() {

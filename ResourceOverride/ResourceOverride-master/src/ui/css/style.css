@@ -407,13 +407,28 @@ input[type="checkbox"] {
 
 .chips {
     display: flex;
-    flex-wrap: wrap;
+    /* 永不换行 + 横向滚动：chip 数量/文案会变（＋ 环境、自定义环境），
+       一旦允许换行就会把 sticky 顶栏撑高，吃掉可视区 */
+    flex-wrap: nowrap;
     gap: 6px;
     min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+
+.chips::-webkit-scrollbar {
+    display: none;
+}
+
+.chip-group {
+    flex: 0 0 auto;
 }
 
 .chip {
     display: inline-flex;
+    /* 不参与收缩、不换行：chips 行改成 nowrap 后，若 chip 可收缩，
+       「全部 9」「＋ 环境」会被压成两行文字 */
+    flex: 0 0 auto;
     align-items: center;
     gap: 6px;
     height: 26px;
@@ -426,6 +441,7 @@ input[type="checkbox"] {
     border: 1px solid var(--line);
     border-radius: var(--r-pill);
     cursor: pointer;
+    white-space: nowrap;
     transition: background var(--t), border-color var(--t), color var(--t), box-shadow var(--t);
 }
 
@@ -536,9 +552,9 @@ input[type="checkbox"] {
     box-shadow: 0 0 0 2px rgba(229, 72, 77, .25);
 }
 
-/* 「＋」添加筛选项（虚线、比普通 chip 略窄） */
+/* 「＋ 环境」新增入口（虚线） */
 .chip--add {
-    padding: 0 8px;
+    padding: 0 10px;
     color: var(--sub);
     border-style: dashed;
 }
@@ -549,21 +565,33 @@ input[type="checkbox"] {
     border-color: rgba(10, 186, 181, .45);
 }
 
-/* 添加筛选项气泡 */
+/* 添加筛选项气泡。
+   用 visibility + opacity 做显隐（不用 display），这样出现时能真的播放过渡动画；
+   关闭态 pointer-events:none，避免透明层挡住下面的点击。 */
 .env-add-pop {
     position: fixed;
     z-index: 300;
-    display: none;
     width: 220px;
     padding: 8px;
     background: #FFFFFF;
-    border: 1px solid var(--line);
+    /* 比 --line 深一档：白底页面上 1px --line 几乎看不见边界 */
+    border: 1px solid #D7E2E2;
     border-radius: 12px;
-    box-shadow: var(--sh-pop);
+    box-shadow: 0 10px 34px rgba(15, 23, 42, .16), 0 2px 6px rgba(15, 23, 42, .06);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transform: translateY(-4px);
+    /* visibility 不进 transition：它是离散属性，会等到过渡中点才翻转，
+       那段时间里面板不可见也不可点。让它立即生效，只动画 opacity/transform。 */
+    transition: opacity .12s ease, transform .12s ease;
 }
 
 .env-add-pop.is-open {
-    display: block;
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transform: none;
 }
 
 .env-add-pop__title {
@@ -572,6 +600,10 @@ input[type="checkbox"] {
     font-weight: 600;
     letter-spacing: .04em;
     color: var(--sub);
+}
+
+.env-add-pop__title:not(:first-child) {
+    padding-top: 8px;
 }
 
 .env-add-pop__row {
@@ -1962,23 +1994,8 @@ body.overrides-paused .global-pause-overlay {
         min-width: 0;
     }
 
-    .chips {
-        flex-wrap: nowrap;
-        min-width: 0;
-        overflow-x: auto;
-        scrollbar-width: none;
-    }
-
-    .chips::-webkit-scrollbar {
-        display: none;
-    }
-
     .filter__label {
         display: none;
-    }
-
-    .chip {
-        flex: 0 0 auto;
     }
 }
 
