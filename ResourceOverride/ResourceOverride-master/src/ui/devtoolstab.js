@@ -156,6 +156,12 @@
         if (wrap) {
             wrap.classList.add("is-unsupported");
         }
+        // 文案必须和"暂停"区分开：灰开关 +「全局代理」会被读成"代理被暂停了"，
+        // 而实际是"协议不可用、开关根本用不了"，两件事视觉不能长一样
+        const label = document.getElementById("masterLabel");
+        if (label) {
+            label.textContent = "开关不可用";
+        }
     }
 
     /* 幂等解除降级：慢响应（扩展刚重载、background 还在初始化）时先降级后成功，
@@ -173,6 +179,13 @@
         }
         if (wrap) {
             wrap.classList.remove("is-unsupported");
+        }
+        // 恢复文案（只写 DOM，不触发任何状态写入）。
+        // 调用方 probeGlobalSwitch 紧接着会 applyPausedUI(state.paused) 覆盖成最终值；
+        // 这一行是为了让 markGlobalSupported 单独被调用时也不留下"开关不可用"。
+        const label = document.getElementById("masterLabel");
+        if (label) {
+            label.textContent = app.overridesPaused ? "全局已暂停" : "全局代理";
         }
     }
 

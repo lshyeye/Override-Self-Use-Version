@@ -955,7 +955,10 @@ input[type="checkbox"] {
 .ruleContainer .edit {
     flex: 0 0 auto;
     padding: 0;
-    text-align: center;
+    /* To 列很宽（约 420px），按钮居中会显得悬在中间不靠任何一边；
+       贴左紧跟在 → 后面，读起来才是「To: Edit File」 */
+    justify-self: start;
+    text-align: left;
 }
 
 /* 虚线边框暗示“点进去编辑”，与 mockup 的 to-btn 一致 */
