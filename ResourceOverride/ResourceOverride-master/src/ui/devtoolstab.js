@@ -13,9 +13,13 @@
     app.files = {};
     app.skipNextSync = false;
 
-    /* 全局总开关 / 环境筛选：都是内存态，筛选不落库 */
+    /* 全局总开关是内存态；环境筛选的"当前选中项"持久化到 setting envFilterSelected，
+       重开管理页时自动定位回上次选中的环境 */
     app.overridesPaused = false;
     app.envFilter = "all";
+    /* selected 是否读回。applyFilter 的自动回退要等它读完再落库，
+       否则启动竞态会用初始值 all 覆盖用户上次的选择 */
+    app.envFilterSelectedLoaded = false;
     /* 筛选项列表（持久化在 setting envFilterList）：ordered key 数组。
        null 表示还没从 storage 读到，交给 ensureEnvFilterList 决定默认值 */
     app.envFilterList = null;
@@ -383,6 +387,35 @@
         });
     }
 
+    /* 记住上次选中的筛选项（"all" 或某个 key）。
+       写入用 JSON.stringify 包一层：原始 key 可能是空串（未标注），直接存空串会被后台当"无值"。 */
+    function saveEnvFilterSelected() {
+        chrome.runtime.sendMessage({
+            action: "setSetting",
+            setting: "envFilterSelected",
+            value: JSON.stringify(app.envFilter || "all")
+        });
+    }
+
+    /* 启动时读回选中项。必须在列表读回之后调用（init 里串行），
+       否则校验"选中项是否仍在列表里"会误判。读到非法值回退 all。 */
+    function loadEnvFilterSelected(done) {
+        chrome.runtime.sendMessage({action: "getSetting", setting: "envFilterSelected"}, function(data) {
+            let key = "all";
+            try {
+                const parsed = JSON.parse(data || "null");
+                if (typeof parsed === "string") { key = parsed; }
+            } catch (e) { key = "all"; }
+            // 选中的项若已不在筛选栏（被删除 / 旧数据），回退全部，避免空高亮
+            if (key !== "all" && ensureEnvFilterList().indexOf(key) === -1) {
+                key = "all";
+            }
+            app.envFilter = key;
+            app.envFilterSelectedLoaded = true;
+            if (typeof done === "function") { done(); }
+        });
+    }
+
     function loadEnvFilterList(done) {
         chrome.runtime.sendMessage({action: "getSetting", setting: "envFilterList"}, function(data) {
             let list = null;
@@ -455,6 +488,7 @@
         btn.textContent = "查看全部分组";
         btn.addEventListener("click", function() {
             app.envFilter = "all";
+            saveEnvFilterSelected();
             renderChips();
             applyFilter();
             updateStats();
@@ -640,12 +674,101 @@
         updateStats();
     }
 
+    /* ==================================================================
+       环境筛选 chip 横向拖拽排序
+       chips 是 flex nowrap + 横向滚动，不能复用 moveableRules 的纵向网格算法。
+       只在 .chip-group（可删筛选项）之间重排；「全部」与「＋环境」固定不参与。
+       拖动中临时禁用 click（抑制误切筛选），松手后按 DOM 顺序回写列表并持久化。
+       ================================================================== */
+    let chipDrag = null;              // { el, startX, started } —— null 表示没在拖
+    let suppressChipClick = false;    // 拖拽松手后抑制一次 click（避免误切筛选）
+
+    function chipGroups() {
+        return Array.prototype.slice.call(
+            document.querySelectorAll("#envChips .chip-group")
+        );
+    }
+
+    function setupChipDrag() {
+        const box = document.getElementById("envChips");
+        if (!box) { return; }
+
+        // 用事件委托：renderChips 会重建 chip，委托绑在容器上不受影响
+        $(box).on("mousedown", ".chip-group", function(e) {
+            if (e.button !== 0) { return; }
+            // 点删除按钮不触发拖拽
+            if ($(e.target).closest(".chip__del").length) { return; }
+            chipDrag = { el: this, startX: e.pageX, started: false };
+        });
+
+        document.addEventListener("mousemove", function(e) {
+            if (!chipDrag) { return; }
+            const dx = e.pageX - chipDrag.startX;
+            // 3px 阈值：小于它当点击（交给 click 切筛选），大于才进入拖拽
+            if (!chipDrag.started) {
+                if (Math.abs(dx) < 3) { return; }
+                chipDrag.started = true;
+                chipDrag.el.classList.add("is-dragging");
+                document.body.classList.add("chip-dragging");
+                e.preventDefault();
+            }
+            e.preventDefault();
+
+            // 依鼠标 X 找插入锚点：落在某 chip 左半→插它前面，右半→插它后面；
+            // 越过所有 chip 右边界→排到末尾（"＋环境"按钮之前）。
+            const x = e.clientX;
+            const groups = chipGroups().filter(function(g) { return g !== chipDrag.el; });
+            const addBtn = box.querySelector(".chip--add");
+            let ref = null;
+            for (let i = 0; i < groups.length; i++) {
+                const r = groups[i].getBoundingClientRect();
+                const mid = (r.left + r.right) / 2;
+                if (x < mid) { ref = groups[i]; break; }
+            }
+            if (ref) {
+                if (ref !== chipDrag.el.nextElementSibling) {
+                    box.insertBefore(chipDrag.el, ref);
+                }
+            } else if (groups.length) {
+                // 末尾：插到最后一个 chip 之后、"＋环境"之前
+                const last = groups[groups.length - 1];
+                const anchor = last.nextElementSibling && last.nextElementSibling !== chipDrag.el
+                    ? last.nextElementSibling : addBtn;
+                if (anchor && chipDrag.el !== anchor.previousElementSibling) {
+                    box.insertBefore(chipDrag.el, anchor);
+                }
+            }
+        });
+
+        document.addEventListener("mouseup", function() {
+            if (!chipDrag) { return; }
+            const wasDragging = chipDrag.started;
+            const el = chipDrag.el;
+            if (wasDragging) {
+                el.classList.remove("is-dragging");
+                document.body.classList.remove("chip-dragging");
+                // 抑制拖拽松手时浏览器补发的 click（否则会误切换筛选）
+                suppressChipClick = true;
+                setTimeout(function() { suppressChipClick = false; }, 0);
+                // 按 DOM 顺序回写列表并持久化
+                app.envFilterList = chipGroups().map(function(g) {
+                    return g.querySelector(".chip").getAttribute("data-env");
+                });
+                saveEnvFilterList();
+            }
+            chipDrag = null;
+        });
+    }
+
     function applyFilter() {
         let filter = app.envFilter || "all";
         // 当前筛选的项若已被删除，自动回「全部」，否则会停在"没有 chip 高亮、也筛不出东西"的状态
         if (filter !== "all" && ensureEnvFilterList().indexOf(filter) === -1) {
             filter = "all";
             app.envFilter = "all";
+            // 只有选中项已读回、确认是用户真实选择被删才落库；
+            // 启动竞态阶段（selected 未读回）别用初始值 all 覆盖已保存的选择
+            if (app.envFilterSelectedLoaded) { saveEnvFilterSelected(); }
         }
         let visible = 0;
 
@@ -752,8 +875,15 @@
         watchDomains();
         setupHdrTracking();
 
-        // 读回筛选项列表；拿到后重绘（首次渲染时可能还没读到，先按默认值渲染）
-        loadEnvFilterList(refreshChipsAndFilter);
+        // 读回筛选项列表，再串行读回上次选中的筛选项，最后重绘。
+        // 串行是必须的：校验"选中项是否仍在列表里"依赖列表已就绪。
+        // 首次渲染可能早于读回，先按默认(all)渲染，读回后再定位。
+        loadEnvFilterList(function() {
+            loadEnvFilterSelected(refreshChipsAndFilter);
+        });
+
+        // 筛选 chip 横向拖拽排序（容器静态，委托随时可绑）
+        setupChipDrag();
 
         /* ---- 全局总开关 ----
            click 只在这里绑一次（探测函数可重入，绑在里面会重复触发） */
@@ -797,6 +927,7 @@
 
         /* ---- 环境筛选（委托，chips 会被重建） ---- */
         $(document).on("click", "#envChips .chip", function() {
+            if (suppressChipClick) { return; }   // 拖拽松手补发的 click，不切筛选
             if (this.getAttribute("data-act") === "env-add") {
                 const pop = document.querySelector(".env-add-pop.is-open");
                 if (pop && app.addPopAnchor === this) {
@@ -807,6 +938,7 @@
                 return;
             }
             app.envFilter = this.getAttribute("data-env");
+            saveEnvFilterSelected();             // 记住选中项，重开自动定位
             refreshChipsAndFilter();
         });
 
@@ -824,6 +956,7 @@
             // 若等到 applyFilter 才回退，「全部」会少一次高亮
             if (app.envFilter === key) {
                 app.envFilter = "all";
+                saveEnvFilterSelected();
             }
             saveEnvFilterList();
             closeAddPop();

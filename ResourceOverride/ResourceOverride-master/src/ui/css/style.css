@@ -514,6 +514,26 @@ input[type="checkbox"] {
     display: inline-flex;
 }
 
+/* 筛选 chip 横向拖拽：可删项整体可拖（删除按钮除外）。
+   grab 光标提示可拖，拖动中提亮描边 + 阴影表示"正被抓起"。 */
+.chip-group .chip {
+    cursor: grab;
+}
+
+.chip-group.is-dragging .chip {
+    cursor: grabbing;
+    border-color: rgba(10, 186, 181, .55);
+    box-shadow: 0 4px 10px rgba(15, 23, 42, .14);
+}
+
+body.chip-dragging {
+    user-select: none;
+}
+
+body.chip-dragging .chip {
+    cursor: grabbing !important;
+}
+
 .chip--closable {
     padding-right: 24px;
 }
