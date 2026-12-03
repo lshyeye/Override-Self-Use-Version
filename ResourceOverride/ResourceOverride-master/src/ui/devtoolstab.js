@@ -16,6 +16,8 @@
     /* 全局总开关 / 环境筛选：都是内存态，筛选不落库 */
     app.overridesPaused = false;
     app.envFilter = "all";
+    /* 被用户手动隐藏的环境 key（持久化在 setting hiddenEnvs 里） */
+    app.hiddenEnvs = [];
     /* 后台是否已实现全局开关协议。background.js 对所有 action 无条件 return true，
        未知 action 的回调永远不会到达（不是“立即回调 undefined”），所以必须靠
        “探测 + 超时”判断，不能靠回调延迟。未探到时不允许点击、也不挂长轮询。 */
@@ -244,6 +246,55 @@
         return $card.find(".domainEnvSelect").first().val() || "";
     }
 
+    function envLabelOf(key) {
+        if (key === "all") { return "全部"; }
+        if (key === "") { return "未标注"; }
+        return Object.prototype.hasOwnProperty.call(ENV_LABELS, key) ? ENV_LABELS[key] : key;
+    }
+
+    function getEnvCounts() {
+        const counts = {};
+        $("#domainDefs .domainContainer").each(function() {
+            const env = getEnvOfCard($(this));
+            counts[env] = (counts[env] || 0) + 1;
+        });
+        return counts;
+    }
+
+    function saveHiddenEnvs() {
+        chrome.runtime.sendMessage({
+            action: "setSetting",
+            setting: "hiddenEnvs",
+            value: JSON.stringify(app.hiddenEnvs || [])
+        });
+    }
+
+    function loadHiddenEnvs(done) {
+        chrome.runtime.sendMessage({action: "getSetting", setting: "hiddenEnvs"}, function(data) {
+            let list = [];
+            try {
+                list = JSON.parse(data || "[]");     // 脏数据/旧格式一律当空
+            } catch (e) {
+                list = [];
+            }
+            if (!Array.isArray(list)) { list = []; }
+            app.hiddenEnvs = list.filter(function(k) { return typeof k === "string"; });
+            if (typeof done === "function") { done(); }
+        });
+    }
+
+    /* 被隐藏但该恢复的环境：一旦 counts 里还有分组（从环境气泡选回来 / 导入 JSON），
+       必须自动恢复显示，否则这些分组会从所有筛选项里消失 */
+    function visibleHiddenList(counts) {
+        const before = app.hiddenEnvs || [];
+        const kept = before.filter(function(k) { return !(counts[k] > 0); });
+        if (kept.length !== before.length) {
+            app.hiddenEnvs = kept;
+            saveHiddenEnvs();          // 剪枝也要落库，否则计数回到 0 时会莫名其妙又藏起来
+        }
+        return kept;
+    }
+
     function ensureStatEl() {
         if (statEl && document.body.contains(statEl)) {
             return;
@@ -288,13 +339,10 @@
         const box = document.getElementById("envChips");
         if (!box) { return; }
 
-        const counts = {};
+        const counts = getEnvCounts();
         let total = 0;
-        $("#domainDefs .domainContainer").each(function() {
-            const env = getEnvOfCard($(this));
-            counts[env] = (counts[env] || 0) + 1;
-            total++;
-        });
+        Object.keys(counts).forEach(function(k) { total += counts[k]; });
+        const hidden = visibleHiddenList(counts);
 
         const keys = ["all"].concat(ENV_ORDER);
         if (counts.custom) {
@@ -305,23 +353,111 @@
         let html = "";
         keys.forEach(function(key) {
             const isAll = key === "all";
-            const n = isAll ? total : (counts[key] || 0);
-            let label = ENV_LABELS[key];
-            if (isAll) { label = "全部"; }
-            if (key === "") { label = "未标注"; }
+            if (!isAll && hidden.indexOf(key) > -1) { return; }
 
+            const n = isAll ? total : (counts[key] || 0);
+            const label = envLabelOf(key);
             const active = app.envFilter === key;
-            const cls = "chip" + (active ? " is-active" : "") + (n === 0 ? " is-zero" : "");
-            html += '<button type="button" class="' + cls + '" data-env="' + key + '"' +
+            const cls = "chip" + (active ? " is-active" : "") + (n === 0 ? " is-zero" : "") +
+                (isAll ? "" : " chip--closable");
+
+            const button = '<button type="button" class="' + cls + '" data-env="' + key + '"' +
                 ' aria-pressed="' + active + '">' +
                 (isAll ? "" : '<span class="chip__dot"></span>') +
-                label + '<span class="chip__n">' + n + '</span></button>';
+                '<span class="chip__label">' + label + '</span>' +
+                '<span class="chip__n">' + n + '</span>' +
+                '</button>';
+
+            if (isAll) {
+                html += button;                 // 「全部」不可隐藏
+                return;
+            }
+            // 删除按钮不能嵌在 button 里（非法 HTML，浏览器会把外层 button 截断），
+            // 所以用 .chip-group 包裹，× 绝对定位在 chip 右内边距上
+            html += '<span class="chip-group">' + button +
+                '<button type="button" class="chip__del" data-del-env="' + key + '"' +
+                ' aria-label="隐藏「' + label + '」环境">\u00d7</button></span>';
         });
+
+        if (hidden.length) {
+            html += '<button type="button" class="chip chip--manage" data-act="env-manage">' +
+                '已隐藏 ' + hidden.length + '</button>';
+        }
         box.innerHTML = html;
     }
 
+    /* ==================================================================
+       已隐藏环境气泡（单例，按需定位；与 #envPop 同一套边界收敛）
+       ================================================================== */
+
+    function ensureManagePop() {
+        let pop = document.querySelector(".env-manage-pop");
+        if (!pop) {
+            pop = document.createElement("div");
+            pop.className = "env-manage-pop";
+            pop.setAttribute("role", "dialog");
+            pop.setAttribute("aria-label", "已隐藏的环境");
+            document.body.appendChild(pop);
+        }
+        return pop;
+    }
+
+    function renderManagePop() {
+        const pop = ensureManagePop();
+        const hidden = app.hiddenEnvs || [];
+
+        let html = '<div class="env-manage-pop__title">已隐藏的环境</div><div class="env-manage-pop__list">';
+        hidden.forEach(function(key) {
+            html += '<div class="env-manage-pop__row">' +
+                '<span class="env-manage-pop__name">' + envLabelOf(key) + '</span>' +
+                '<button type="button" class="btn env-manage-pop__restore" data-restore-env="' + key + '">恢复</button>' +
+                '</div>';
+        });
+        html += '</div><div class="env-manage-pop__foot">' +
+            '<button type="button" class="btn" data-restore-all="1">全部恢复</button></div>';
+        pop.innerHTML = html;
+        return pop;
+    }
+
+    function positionManagePop(pop, anchor) {
+        const rect = anchor.getBoundingClientRect();
+        pop.style.top = (rect.bottom + 6) + "px";
+        pop.style.left = rect.left + "px";
+        const popRect = pop.getBoundingClientRect();
+        if (popRect.right > window.innerWidth - 8) {
+            pop.style.left = Math.max(8, window.innerWidth - 8 - popRect.width) + "px";
+        }
+        if (popRect.bottom > window.innerHeight - 8) {
+            pop.style.top = Math.max(8, rect.top - popRect.height - 6) + "px";
+        }
+    }
+
+    function openManagePop(anchor) {
+        const pop = renderManagePop();
+        pop.classList.add("is-open");
+        positionManagePop(pop, anchor);
+        app.manageAnchor = anchor;
+    }
+
+    function closeManagePop() {
+        const pop = document.querySelector(".env-manage-pop");
+        if (pop) { pop.classList.remove("is-open"); }
+        app.manageAnchor = null;
+    }
+
+    function refreshChipsAndFilter() {
+        renderChips();
+        applyFilter();
+        updateStats();
+    }
+
     function applyFilter() {
-        const filter = app.envFilter || "all";
+        let filter = app.envFilter || "all";
+        // 当前筛选的环境若被隐藏，自动回「全部」，否则会停在"没有任何 chip 高亮、也筛不出东西"的状态
+        if (filter !== "all" && (app.hiddenEnvs || []).indexOf(filter) > -1) {
+            filter = "all";
+            app.envFilter = "all";
+        }
         let visible = 0;
 
         $("#domainDefs .domainContainer").each(function() {
@@ -427,6 +563,9 @@
         watchDomains();
         setupHdrTracking();
 
+        // 读回被隐藏的环境；拿到后重绘一次（首次渲染时还没读到，先按全显渲染）
+        loadHiddenEnvs(refreshChipsAndFilter);
+
         /* ---- 全局总开关 ----
            click 只在这里绑一次（探测函数可重入，绑在里面会重复触发） */
         probeGlobalSwitch();
@@ -469,10 +608,81 @@
 
         /* ---- 环境筛选（委托，chips 会被重建） ---- */
         $(document).on("click", "#envChips .chip", function() {
+            if (this.getAttribute("data-act") === "env-manage") {
+                const pop = document.querySelector(".env-manage-pop.is-open");
+                if (pop && app.manageAnchor === this) {
+                    closeManagePop();
+                } else {
+                    openManagePop(this);
+                }
+                return;
+            }
             app.envFilter = this.getAttribute("data-env");
-            renderChips();
-            applyFilter();
-            updateStats();
+            refreshChipsAndFilter();
+        });
+
+        /* 删除 chip：只是视图层的可见性，绝不碰任何分组数据 */
+        $(document).on("click", "#envChips .chip__del", function(e) {
+            e.preventDefault();
+            e.stopPropagation();
+
+            const key = this.getAttribute("data-del-env");
+            const label = envLabelOf(key);
+            const n = getEnvCounts()[key] || 0;
+
+            if (n > 0) {
+                util.showToast("「" + label + "」还有 " + n + " 个分组，先把它们改成其他环境再隐藏");
+                return;
+            }
+            if ((app.hiddenEnvs || []).indexOf(key) === -1) {
+                app.hiddenEnvs.push(key);
+            }
+            // 必须先重置 filter 再渲染：refreshChipsAndFilter 里 renderChips 在 applyFilter 之前，
+            // 若等到 applyFilter 才回退，"全部" chip 会少一次高亮（要等下次重绘才对）
+            if (app.envFilter === key) {
+                app.envFilter = "all";
+            }
+            saveHiddenEnvs();
+            closeManagePop();
+            refreshChipsAndFilter();
+            util.showToast("已隐藏「" + label + "」环境，可在筛选行末尾恢复");
+        });
+
+        $(document).on("click", ".env-manage-pop__restore", function() {
+            const key = this.getAttribute("data-restore-env");
+            app.hiddenEnvs = (app.hiddenEnvs || []).filter(function(k) { return k !== key; });
+            saveHiddenEnvs();
+            refreshChipsAndFilter();
+
+            const anchor = document.querySelector("#envChips .chip--manage");
+            if (anchor) {
+                openManagePop(anchor);      // chip 行重建了，用新的「已隐藏 n」当锚点
+            } else {
+                closeManagePop();
+            }
+        });
+
+        $(document).on("click", "[data-restore-all]", function() {
+            app.hiddenEnvs = [];
+            saveHiddenEnvs();
+            closeManagePop();
+            refreshChipsAndFilter();
+            util.showToast("已恢复全部隐藏的环境");
+        });
+
+        $(document).on("click", function(e) {
+            if (!$(e.target).closest(".env-manage-pop").length &&
+                !$(e.target).closest(".chip--manage").length) {
+                closeManagePop();
+            }
+        });
+
+        $(window).on("keydown", function(e) {
+            if (e.key === "Escape") { closeManagePop(); }
+        });
+
+        $(window).on("resize", function() {
+            closeManagePop();               // 定位会漂移，直接关掉最省事
         });
 
         /* ---- Options 弹层定位（options.js 的 toggle 已先执行） ---- */

@@ -486,6 +486,137 @@ input[type="checkbox"] {
     background: rgba(10, 186, 181, .14);
 }
 
+/* ---- 可删除的筛选 chip ----
+   删除按钮不能嵌在 <button class="chip"> 里（非法 HTML），
+   所以 chip 外面套一层 .chip-group，× 绝对定位在 chip 的右内边距上 */
+.chip-group {
+    position: relative;
+    display: inline-flex;
+}
+
+.chip--closable {
+    padding-right: 24px;
+}
+
+.chip__del {
+    position: absolute;
+    top: 50%;
+    right: 5px;
+    transform: translateY(-50%);
+    width: 14px;
+    height: 14px;
+    padding: 0;
+    font-family: inherit;
+    font-size: 12px;
+    line-height: 14px;
+    text-align: center;
+    color: #94A3B8;
+    background: transparent;
+    border: 0;
+    border-radius: 50%;
+    cursor: pointer;
+    /* 常显淡色而不是 opacity:0：删除能力要能被看见，否则用户以为没这个功能；
+       悬停时再加深，兼顾"不抢眼" */
+    opacity: .4;
+    transition: opacity var(--t), background var(--t), color var(--t);
+}
+
+.chip-group:hover .chip__del,
+.chip__del:focus-visible {
+    opacity: 1;
+}
+
+.chip__del:hover {
+    color: var(--danger);
+    background: var(--danger-tint);
+}
+
+.chip__del:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px rgba(229, 72, 77, .25);
+}
+
+/* 「已隐藏 n」入口 */
+.chip--manage {
+    color: var(--sub);
+    border-style: dashed;
+}
+
+.chip--manage:hover {
+    color: var(--brand-dark);
+    border-color: rgba(10, 186, 181, .45);
+}
+
+/* 已隐藏环境气泡 */
+.env-manage-pop {
+    position: fixed;
+    z-index: 300;
+    display: none;
+    min-width: 208px;
+    padding: 8px;
+    background: #FFFFFF;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    box-shadow: var(--sh-pop);
+}
+
+.env-manage-pop.is-open {
+    display: block;
+}
+
+.env-manage-pop__title {
+    padding: 2px 4px 8px;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: .06em;
+    color: #94A3B8;
+    text-transform: uppercase;
+}
+
+.env-manage-pop__list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.env-manage-pop__row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 3px 4px;
+    border-radius: 8px;
+}
+
+.env-manage-pop__row:hover {
+    background: var(--brand-tint-2);
+}
+
+.env-manage-pop__name {
+    font-size: 12.5px;
+    color: var(--ink);
+}
+
+.env-manage-pop .btn {
+    height: 26px;
+    padding: 0 10px;
+    font-size: 12px;
+}
+
+.env-manage-pop .btn:hover {
+    background: var(--brand-tint);
+    border-color: rgba(10, 186, 181, .32);
+    color: var(--brand-dark);
+}
+
+.env-manage-pop__foot {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--line);
+}
+
 .filter__hint {
     margin-left: auto;
     font-size: 11px;
