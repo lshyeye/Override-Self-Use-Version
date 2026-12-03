@@ -798,6 +798,9 @@ body.chip-dragging .chip {
    ========================================================================== */
 
 #domainDefs {
+    /* 拖拽时卡片会被设为 position:absolute，这里必须建立定位上下文，
+       否则 top/left 相对更远祖先解析，卡片会跳位、留下空白 */
+    position: relative;
     max-width: 1200px;
     margin: 0 auto;
     padding: 24px 24px 0;
@@ -1329,9 +1332,9 @@ body.chip-dragging .chip {
     border-radius: 8px;
 }
 
-/* 卡片级排序时占位要按卡片高度给，否则拖起来像"塌了一行" */
+/* 卡片级占位：高度由 JS 按被拖卡片的实际高度动态写入（见 moveableRules.js）。
+   分组卡片高度随规则条数变化，写死 132px 会导致拖拽时布局塌陷、松手后大片空白/重叠。 */
 #domainDefs > .sortable-placeholder {
-    height: 132px;
     margin: 0 0 16px;
     border-radius: var(--r-card);
 }

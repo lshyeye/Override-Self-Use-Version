@@ -114,7 +114,9 @@
         if (groupMv) { return; }
         groupMv = app.moveableRules(ui.domainDefs[0], ".domainDragHandle", {
             highlight: "class",
-            dragClass: "is-dragging"
+            dragClass: "is-dragging",
+            // 分组卡片高度随规则条数变化，必须按指针相对父容器精确定位 + 动态占位高度
+            precise: true
         });
         groupMv.onMove(persistDomainOrderFromDom);
     }
