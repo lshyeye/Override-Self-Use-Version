@@ -32,8 +32,12 @@
         });
     };
 
-    chrome.runtime.sendMessage({action: "getDomains"}, function(domains) {
-        domains = domains || [];
+    // 一次消息同时拿「开关 + 规则」，避免两条消息之间状态被切换的竞态。
+    chrome.runtime.sendMessage({action: "getInjectState"}, function(state) {
+        if (!state || !state.enabled) {
+            return;   // 全局暂停：本次导航不注入任何东西
+        }
+        var domains = state.domains || [];
         domains.forEach(function(domain) {
             if (domain.on) {
                 chrome.runtime.sendMessage({

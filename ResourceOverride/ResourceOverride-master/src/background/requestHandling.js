@@ -29,6 +29,11 @@
     };
 
     bgapp.handleRequest = function(requestUrl, tabUrl, tabId, requestId) {
+        // 全局总开关：单点短路，必须在任何 match / 遍历之前。
+        // 返回 undefined = "不修改此请求"，Chrome 原样放行（绝不是 cancel）。
+        if (bgapp.util.overridesPaused()) {
+            return;
+        }
         for (const key in bgapp.ruleDomains) {
             const domainObj = bgapp.ruleDomains[key];
             if (domainObj.on && match(domainObj.matchUrl, tabUrl).matched) {

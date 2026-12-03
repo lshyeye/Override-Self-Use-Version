@@ -2,6 +2,11 @@
 {
     bgapp.makeHeaderHandler = function(type) {
         return function(details) {
+            // 全局总开关：单点短路。返回 undefined = 不修改 headers，原样透传。
+            // 绝不能返回 {requestHeaders: []}（会抹掉 Cookie/UA/Referer）。
+            if (bgapp.util.overridesPaused()) {
+                return;
+            }
             const headers = details[type + "Headers"];
             if (details.tabId > -1 && headers) {
                 let tabUrl = bgapp.tabUrlTracker.getUrlFromId(details.tabId);
