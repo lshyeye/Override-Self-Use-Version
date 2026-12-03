@@ -10,6 +10,8 @@
     --brand-dark: #079B97;
     --brand-tint: #E6F7F6;
     --brand-tint-2: #F2FBFA;
+    /* 启用分组的整卡底色：比 tint-2 略深，白输入框压在上面仍能看出"整组已启用" */
+    --card-on: #EFF9F7;
 
     /* 中性 */
     --ink: #0F172A;
@@ -834,15 +836,16 @@ input[type="checkbox"] {
 .domainContainer {
     position: relative;
     margin-bottom: 16px;
-    background: var(--card);
-    border: 1px solid var(--line);
+    /* 整组启用（分组开关 ON）= 浅绿底；关闭态由下面的 .disabled 覆盖为浅灰 */
+    background: var(--card-on);
+    border: 1px solid rgba(10, 186, 181, .22);
     border-radius: var(--r-card);
     box-shadow: var(--sh-card);
-    transition: box-shadow var(--t), border-color var(--t), opacity var(--t);
+    transition: box-shadow var(--t), border-color var(--t), background var(--t);
 }
 
 .domainContainer:hover {
-    border-color: #DCE6E6;
+    border-color: rgba(10, 186, 181, .45);
 }
 
 /* 左侧 3px 环境色竖条。:has() 不可用时保持中性灰，不影响布局 */
@@ -1246,6 +1249,11 @@ input[type="checkbox"] {
    opacity 会父子相乘（0.6 × 0.55 = 0.33），文字直接看不清，hover 也会失真。 */
 .domainContainer.disabled {
     background: #FBFCFC;
+    border-color: var(--line);
+}
+
+.domainContainer.disabled:hover {
+    border-color: #DCE6E6;
 }
 
 .domainContainer.disabled .domainNameInput {
