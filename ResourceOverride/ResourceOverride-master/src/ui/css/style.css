@@ -361,6 +361,29 @@ input[type="checkbox"] {
     box-shadow: 0 1px 2px rgba(15, 23, 42, .15);
 }
 
+/* 后台未实现全局开关协议时的降级态（devtoolstab.js 的 markGlobalUnsupported） */
+.masterSwitchWrap.is-unsupported {
+    opacity: .55;
+}
+
+.masterSwitchBtn[disabled],
+#masterSwitch[disabled] {
+    cursor: not-allowed;
+    background: #E2E8F0;
+    box-shadow: inset 0 0 0 1.5px #CBD5E1;
+}
+
+.masterSwitchBtn[disabled]:hover,
+#masterSwitch[disabled]:hover {
+    background: #E2E8F0;
+}
+
+.masterSwitchBtn[disabled] .masterSwitchKnob,
+#masterSwitch[disabled] .masterSwitchKnob {
+    background: #FFFFFF;
+    box-shadow: none;
+}
+
 /* 环境筛选行 */
 .topbar__filters {
     display: flex;
@@ -468,6 +491,16 @@ input[type="checkbox"] {
     white-space: nowrap;
 }
 
+/* 顶栏统计（n 个分组 · m 条规则生效） */
+.topbar__meta {
+    margin: 2px 0 0;
+    font-size: 11.5px;
+    font-weight: 500;
+    line-height: 1.3;
+    color: var(--sub);
+    white-space: nowrap;
+}
+
 /* Options 弹层：父级已改为 flex，定位从 left:-192px 改为贴着按钮右对齐。
    TODO(S5b)：改成 getBoundingClientRect 动态定位，与 #envPop 同一套 */
 #optionsPopOver {
@@ -571,6 +604,28 @@ input[type="checkbox"] {
     background: var(--brand-tint-2);
     border-color: rgba(10, 186, 181, .45);
     border-style: solid;
+}
+
+/* 筛选空态（devtoolstab.js 动态插入，样式全部在这里） */
+.filter-empty {
+    display: none;
+    margin-bottom: 16px;
+    padding: 32px 24px;
+    text-align: center;
+    background: #FFFFFF;
+    border: 1px dashed #D8E3E3;
+    border-radius: var(--r-card);
+}
+
+.filter-empty.is-visible {
+    display: block;
+}
+
+.filter-empty__text {
+    margin: 0 0 12px;
+    font-size: 12.5px;
+    line-height: 1.7;
+    color: var(--sub);
 }
 
 /* ==========================================================================
@@ -778,8 +833,11 @@ input[type="checkbox"] {
     padding: 8px 14px 10px 20px;
 }
 
+/* 四种规则共用同一套列结构。第 3 列（From / Name）用 clamp(百分比) 而不是 fr：
+   百分比相对网格容器解析，所以同一张卡内不同类型规则的 From 列宽完全一致，
+   左右边界才会落在同一条竖线上。最后两列固定 44 / 30，保证 switch 与 × 跨类型对齐。 */
 .ruleContainer {
-    display: flex;
+    display: grid;
     align-items: center;
     gap: 8px;
     height: 40px;
@@ -788,6 +846,32 @@ input[type="checkbox"] {
     border-radius: 8px;
     opacity: 1;
     transition: box-shadow var(--t), opacity .2s;
+}
+
+/* URL → URL：handle | From | 输入 | To | 输入 | switch | × */
+.normalOverride {
+    grid-template-columns: 26px 46px clamp(150px, 30%, 400px) 22px minmax(0, 1fr) 44px 30px;
+}
+
+/* URL → File：列与上一行完全相同，仅第 5 列由输入框换成 Edit File */
+.fileOverride {
+    grid-template-columns: 26px 46px clamp(150px, 30%, 400px) 22px minmax(0, 1fr) 44px 30px;
+}
+
+/* Change Headers：From 之后是请求头 / 响应头两个输入，再跟 Edit Headers */
+.headerRule {
+    grid-template-columns: 26px 46px clamp(150px, 30%, 400px) minmax(0, 1fr) minmax(0, 1fr) auto 44px 30px;
+}
+
+/* Inject File：Name 与上面三类的 From 同宽（同一 clamp 百分比），后面是类型 / 位置 / Edit File */
+.fileInject {
+    grid-template-columns: 26px 46px clamp(150px, 30%, 400px) 50px 64px 56px 68px auto 44px 30px;
+}
+
+/* 头部编辑器里的行字段语义完全不同，退回 flex */
+.headerEditorRule {
+    display: flex;
+    gap: 6px;
 }
 
 /* 用 inset 阴影做悬停底色，而不是 background。
@@ -894,6 +978,7 @@ input[type="checkbox"] {
     display: flex;
     flex: 0 0 auto;
     align-items: center;
+    justify-content: center;
     padding: 0;
     text-align: center;
 }
@@ -958,6 +1043,22 @@ input[type="checkbox"] {
 /* 停用态 */
 .disabled {
     opacity: .6;
+}
+
+/* 空必填：只保留淡红底 + 描边，不再用老主题的 #ffaaaa 粉块 */
+.ruleContainer input.is-empty-required {
+    background: #FFF7F7;
+    border-color: #F3C0C2;
+}
+
+.ruleContainer input.is-empty-required:hover {
+    border-color: #E9A9AC;
+}
+
+.ruleContainer input.is-empty-required:focus {
+    background: #FFFFFF;
+    border-color: var(--brand);
+    box-shadow: var(--ring);
 }
 
 .ruleContainer.disabled {
@@ -1733,6 +1834,17 @@ body.overrides-paused .global-pause-overlay {
 
     .domainHeader .domainNameInput {
         flex-basis: 180px;
+    }
+
+    /* 注入行字段最多，窄宽下隐藏两个文字标签给 Name 输入让出空间
+       （下拉框自带 JS/CSS、Head/Body 的取值，语义仍可辨） */
+    .fileInject {
+        grid-template-columns: 22px 40px minmax(0, 1fr) 50px 58px auto 40px 26px;
+    }
+
+    .fileInject .typeText,
+    .fileInject .injectText {
+        display: none;
     }
 }
 

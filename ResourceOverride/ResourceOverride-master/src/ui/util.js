@@ -56,12 +56,10 @@
     };
 
     util.makeFieldRequired = function(input) {
+        // 只切 class，不写内联样式：配色交给 style.css，
+        // 以后换皮肤不用再改 JS（原来是内联 #ffaaaa / #ffffff）
         const checkRequiredField = function() {
-            if (input.val() === "") {
-                input.css("background", "#ffaaaa");
-            } else {
-                input.css("background", "#ffffff");
-            }
+            input.toggleClass("is-empty-required", input.val() === "");
         };
         input.on("keyup", checkRequiredField);
         checkRequiredField();

@@ -137,62 +137,72 @@
         });
     }
 
-    /* 后台未实现全局开关协议时的降级：禁用开关，点击给明确提示，不假装能暂停 */
+    /* 后台未实现全局开关协议时的降级。
+       刻意不用原生 disabled：disabled 元素不派发 click，提示就永远触达不了，
+       用户看到的是"灰且点了没反应"。改成 aria-disabled + class（CSS 里 pointer-events:none），
+       由父级 .masterSwitchWrap 接住点击给出提示。 */
     function markGlobalUnsupported() {
         app.globalProbeOk = false;
         const sw = document.getElementById("masterSwitch");
         const wrap = document.querySelector(".masterSwitchWrap");
         if (sw) {
-            sw.disabled = true;
+            sw.disabled = false;
             sw.setAttribute("aria-disabled", "true");
             sw.title = "后台未响应全局开关，请到 chrome://extensions 重载扩展";
+            sw.classList.add("is-unsupported");
         }
         if (wrap) {
             wrap.classList.add("is-unsupported");
         }
     }
 
-    /* 先探到 {paused:boolean} 再挂长轮询：旧后台下不会留下永不回收的挂起消息 */
-    function setupGlobalSwitch() {
-        const timer = setTimeout(function() {
+    /* 幂等解除降级：慢响应（扩展刚重载、background 还在初始化）时先降级后成功，
+       必须能把 disabled / aria-disabled / title / class 全部清掉，
+       否则开关会永久灰掉且点不动，用户只能整页重载。 */
+    function markGlobalSupported() {
+        app.globalProbeOk = true;
+        const sw = document.getElementById("masterSwitch");
+        const wrap = document.querySelector(".masterSwitchWrap");
+        if (sw) {
+            sw.disabled = false;
+            sw.removeAttribute("aria-disabled");
+            sw.removeAttribute("title");
+            sw.classList.remove("is-unsupported");
+        }
+        if (wrap) {
+            wrap.classList.remove("is-unsupported");
+        }
+    }
+
+    /* 可安全重入的探测：先探到 {paused:boolean} 才挂长轮询。
+       旧后台下不会留下永不回收的挂起消息；focus 时可以再次调用来自愈。 */
+    function probeGlobalSwitch() {
+        if (globalProbeTimer) {
+            clearTimeout(globalProbeTimer);
+        }
+        globalProbeTimer = setTimeout(function() {
+            globalProbeTimer = null;
             if (!app.globalProbeOk) {
                 markGlobalUnsupported();
             }
         }, 1500);
 
         chrome.runtime.sendMessage({action: "getGlobalOverride"}, function(state) {
-            clearTimeout(timer);
+            if (globalProbeTimer) {
+                clearTimeout(globalProbeTimer);
+                globalProbeTimer = null;
+            }
             if (!state || typeof state.paused !== "boolean") {
                 markGlobalUnsupported();
                 return;
             }
-            app.globalProbeOk = true;
+            // 先解锁再上状态，语义更清楚
+            markGlobalSupported();
             applyPausedUI(state.paused);
-            setupGlobalSyncConnection();
-        });
-
-        ui.masterSwitch.on("click", function() {
-            if (!app.globalProbeOk) {
-                util.showToast("全局开关的后台通道未就绪，请重载扩展后再试");
-                return;
+            if (!globalSyncStarted) {
+                globalSyncStarted = true;
+                setupGlobalSyncConnection();
             }
-            const paused = !app.overridesPaused;
-            applyPausedUI(paused);                      // 乐观更新
-            chrome.runtime.sendMessage({action: "setGlobalOverride", paused: paused}, function(res) {
-                if (res && typeof res.paused === "boolean" && res.paused !== paused) {
-                    applyPausedUI(res.paused);          // 以服务端为准纠正
-                }
-            });
-        });
-
-        // 页面休眠 / 长轮询漏事件时兜底
-        window.addEventListener("focus", function() {
-            if (!app.globalProbeOk) { return; }
-            chrome.runtime.sendMessage({action: "getGlobalOverride"}, function(state) {
-                if (state && typeof state.paused === "boolean") {
-                    applyPausedUI(state.paused);
-                }
-            });
         });
     }
 
@@ -225,13 +235,10 @@
         }
         const title = document.getElementById("title");
         if (!title) { return; }
-        statEl = title.querySelector(".titleStat");
+        statEl = title.querySelector(".topbar__meta");
         if (!statEl) {
             statEl = document.createElement("p");
-            statEl.className = "titleStat";
-            // S5a 的 CSS 没有这个类；先内联最小样式，下次动 CSS 时抽成 .topbar__meta
-            statEl.style.cssText = "margin:2px 0 0;font-size:11.5px;font-weight:500;" +
-                "color:#64748B;line-height:1.3;white-space:nowrap";
+            statEl.className = "topbar__meta";
             title.appendChild(statEl);
         }
     }
@@ -243,12 +250,10 @@
             return;
         }
         emptyEl = document.createElement("div");
-        emptyEl.className = "domainFilterEmpty";
-        emptyEl.style.cssText = "display:none;margin-bottom:16px;padding:32px 24px;text-align:center;" +
-            "background:#FFFFFF;border:1px dashed #D8E3E3;border-radius:14px";
+        emptyEl.className = "filter-empty";
         const text = document.createElement("p");
+        text.className = "filter-empty__text";
         text.textContent = "该筛选条件下没有分组。筛选只影响显示，规则仍按各分组自身的开关生效。";
-        text.style.cssText = "margin:0 0 12px;font-size:12.5px;color:#64748B";
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "btn";
@@ -313,7 +318,7 @@
 
         const total = $("#domainDefs .domainContainer").length;
         if (emptyEl) {
-            emptyEl.style.display = (visible === 0 && total > 0) ? "block" : "none";
+            emptyEl.classList.toggle("is-visible", visible === 0 && total > 0);
         }
         return visible;
     }
