@@ -2,6 +2,7 @@
 {
     bgapp.ruleDomains = {};
     bgapp.syncFunctions = [];
+    bgapp.globalSyncFunctions = [];
 
     const simpleError = bgapp.util.simpleError;
 
@@ -34,6 +35,16 @@
             } catch (e) { /**/ }
         });
         bgapp.syncFunctions = [];
+    };
+
+    const syncAllGlobalInstances = function() {
+        // 先快照、再清空、再回调：回调里同步注册的新 sendResponse 不会被一起清掉。
+        const state = { paused: bgapp.globalSwitch.isPaused() };
+        const fns = bgapp.globalSyncFunctions;
+        bgapp.globalSyncFunctions = [];
+        fns.forEach(function(fn) {
+            try { fn(state); } catch (e) { /**/ }
+        });
     };
 
     chrome.runtime.onMessage.addListener(function(request, sender, sendResponse) {
@@ -79,6 +90,24 @@
                 }
             };
             xhr.send();
+        } else if (request.action === "setGlobalOverride") {
+            sendResponse({ paused: bgapp.globalSwitch.setPaused(!!request.paused) });
+            syncAllGlobalInstances();
+        } else if (request.action === "getGlobalOverride") {
+            sendResponse({ paused: bgapp.globalSwitch.isPaused() });
+        } else if (request.action === "syncGlobalMe") {
+            bgapp.globalSyncFunctions.push(sendResponse);
+        } else if (request.action === "getInjectState") {
+            // 注入链路的唯一入口：一次消息同时拿「开关 + 规则」，避免两条消息之间的状态竞态。
+            bgapp.mainStorage.getAll().then(function(domains) {
+                sendResponse({
+                    enabled: !bgapp.globalSwitch.isPaused(),
+                    domains: (domains || []).map(bgapp.util.normalizeDomain)
+                });
+            }).catch(function(err) {
+                simpleError(err);
+                sendResponse({ enabled: true, domains: [] });
+            });
         } else if (request.action === "setSetting") {
             localStorage[request.setting] = request.value;
         } else if (request.action === "getSetting") {

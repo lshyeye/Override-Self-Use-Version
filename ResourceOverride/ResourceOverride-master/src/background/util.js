@@ -37,4 +37,10 @@
         if (!Array.isArray(d.rules)) { d.rules = []; }
         return d;
     };
+
+    // 全局总开关的唯一判断入口。模块缺失时 fail-safe 为"未暂停"（等价升级前行为）。
+    // 禁止任何业务代码直接读 localStorage.globalOverrideOff，否则内存与持久化会分裂。
+    bgapp.util.overridesPaused = function() {
+        return !!(bgapp.globalSwitch && bgapp.globalSwitch.isPaused());
+    };
 }
