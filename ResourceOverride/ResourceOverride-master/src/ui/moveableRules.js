@@ -3,7 +3,13 @@
 
     const app = window.app;
 
-    function moveableRules(parent, handleSelector) {
+    /* opts.highlight: "background"（默认，规则行的老行为）| "class"（卡片用，
+       避免把卡片背景刷成透明/灰色）
+       opts.dragClass: 拖动中的元素要加的类，松手后移除 */
+    function moveableRules(parent, handleSelector, opts) {
+        opts = opts || {};
+        const highlight = opts.highlight || "background";
+        const dragClass = opts.dragClass || null;
         const placeholder = document.createElement("div");
         const handles = Array.prototype.slice.call(parent.querySelectorAll(handleSelector));
         let children;
@@ -22,7 +28,11 @@
 
         const setBorders = function() {
             children.forEach(function(el) {
-                el.style.background = "transparent";
+                if (highlight === "background") {
+                    el.style.background = "transparent";
+                } else {
+                    el.classList.remove("is-drop-target");
+                }
             });
         };
 
@@ -102,7 +112,11 @@
                 if (dropTarget !== lastDropTarget) {
                     setBorders();
                     if (dropTarget) {
-                        dropTarget.style.background = "#dddddd";
+                        if (highlight === "background") {
+                            dropTarget.style.background = "#dddddd";
+                        } else {
+                            dropTarget.classList.add("is-drop-target");
+                        }
                     }
                     lastDropTarget = dropTarget;
                 }
@@ -129,6 +143,9 @@
                 currentMovingEl.style.width = "";
                 currentMovingEl.style.height = "";
                 currentMovingEl.style.opacity = "";
+                if (dragClass) {
+                    currentMovingEl.classList.remove(dragClass);
+                }
                 currentMovingEl = null;
                 setBorders();
                 onMove();
@@ -136,6 +153,10 @@
         });
 
         const assignHandleListener = function(handle) {
+            // 幂等：构造函数会批量绑定已有手柄，外部（如分组拖拽）又会对同一批
+            // 手柄再调一次。没有这个标记会导致 mousedown 监听重复注册、拖一次触发多次。
+            if (!handle || handle.dataset.dragBound) { return; }
+            handle.dataset.dragBound = "1";
             const el = getQualifiedChild(handle);
             const compStyle = window.getComputedStyle(el);
 
@@ -151,6 +172,9 @@
                 el.style.height = boundingRect.height + "px";
                 el.style.top = e.pageY - offsetY + "px";
                 el.style.opacity = 0.5;
+                if (dragClass) {
+                    el.classList.add(dragClass);
+                }
                 makeGrid();
             });
         };

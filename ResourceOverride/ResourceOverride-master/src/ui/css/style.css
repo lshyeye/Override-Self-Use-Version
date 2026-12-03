@@ -481,6 +481,8 @@ input[type="checkbox"] {
 .chip[data-env="prod"] .chip__dot { background: var(--env-prod); }
 .chip[data-env="private"] .chip__dot { background: var(--env-private); }
 .chip[data-env="custom"] .chip__dot { background: var(--env-custom); }
+/* 带标签的自定义环境：每个 chip 上内联 --env-custom，颜色互不相同 */
+.chip[data-env^="custom:"] .chip__dot { background: var(--env-custom); }
 
 .chip__n {
     display: inline-flex;
@@ -627,6 +629,19 @@ input[type="checkbox"] {
 
 .env-add-pop__row:hover {
     background: var(--brand-tint-2);
+}
+
+.env-add-pop__name {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.env-add-pop__dot {
+    flex: 0 0 auto;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
 }
 
 .env-add-pop__count {
@@ -954,8 +969,8 @@ input[type="checkbox"] {
     font-family: inherit;
     font-size: 11px;
     font-weight: 600;
-    color: var(--env-none);
-    background: var(--env-none-bg);
+    color: var(--env, var(--env-none));
+    background: var(--env-bg, var(--env-none-bg));
     border: 1px solid rgba(15, 23, 42, .045);
     border-radius: var(--r-pill);
     cursor: pointer;
@@ -1227,9 +1242,23 @@ input[type="checkbox"] {
     cursor: pointer;
 }
 
-/* 停用态 */
-.disabled {
-    opacity: .6;
+/* 停用态：用显式颜色，不用 opacity。
+   opacity 会父子相乘（0.6 × 0.55 = 0.33），文字直接看不清，hover 也会失真。 */
+.domainContainer.disabled {
+    background: #FBFCFC;
+}
+
+.domainContainer.disabled .domainNameInput {
+    color: #334155;
+}
+
+.domainContainer.disabled .domainMatchInput,
+.domainContainer.disabled .domain-url-label {
+    color: #64748B;
+}
+
+.domainContainer.disabled .domain-head__url input {
+    background: #F4F7F7;
 }
 
 /* 空必填：只保留淡红底 + 描边，不再用老主题的 #ffaaaa 粉块 */
@@ -1248,15 +1277,19 @@ input[type="checkbox"] {
     box-shadow: var(--ring);
 }
 
-.ruleContainer.disabled {
-    opacity: .55;
-}
-
 .ruleContainer.disabled input,
 .ruleContainer.disabled select {
-    background: var(--bg);
-    filter: grayscale(1);
+    color: #64748B;
+    background: #F4F7F7;
+    border-color: #E6EBF0;
 }
+
+.ruleContainer.disabled .match,
+.ruleContainer.disabled .arrow {
+    color: #7C8A99;
+}
+
+/* 开关与环境徽章在停用态保持原色：它们表达的是"配置状态"，不能跟着灰掉 */
 
 /* 拖拽占位 */
 .sortable-placeholder {
@@ -1266,6 +1299,53 @@ input[type="checkbox"] {
     background: var(--brand-tint-2);
     border: 1px dashed rgba(10, 186, 181, .4);
     border-radius: 8px;
+}
+
+/* 卡片级排序时占位要按卡片高度给，否则拖起来像"塌了一行" */
+#domainDefs > .sortable-placeholder {
+    height: 132px;
+    margin: 0 0 16px;
+    border-radius: var(--r-card);
+}
+
+/* ==========================================================================
+   分组卡片拖拽排序
+   ========================================================================== */
+
+.domainDragHandle {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 22px;
+    font-size: 11px;
+    line-height: 1;
+    color: #C3CFD9;
+    cursor: grab;
+    user-select: none;
+    border-radius: 4px;
+    transition: color var(--t), background var(--t);
+}
+
+.domainDragHandle:hover {
+    color: var(--sub);
+    background: var(--brand-tint-2);
+}
+
+.domainDragHandle:active {
+    cursor: grabbing;
+}
+
+.domainContainer.is-dragging {
+    z-index: 5;
+    box-shadow: 0 12px 28px rgba(15, 23, 42, .18);
+    cursor: grabbing;
+}
+
+.domainContainer.is-drop-target {
+    border-color: rgba(10, 186, 181, .5);
+    box-shadow: 0 0 0 2px var(--brand);
 }
 
 /* ==========================================================================

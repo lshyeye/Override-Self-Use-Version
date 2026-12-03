@@ -43,10 +43,32 @@
 
     function refreshEnvBadge(domain) {
         const data = getEnvData(domain);
-        domain.find(".env-badge")
+        /* getEnvData 对自定义环境返回裸 "custom"（CSS 的 [data-env="custom"] 选择器依赖它），
+           但配色必须带标签的 "custom:<label>" 才能哈希出不同颜色。两条线分开，不能互相覆盖。 */
+        const label = (domain.find(".domainEnvLabelInput").val() || "").trim();
+        const colorKey = (data.key === "custom" && label) ? ("custom:" + label) : data.key;
+        const color = util.envColor(colorKey);
+        const $badge = domain.find(".env-badge")
             .text(data.text)
             .attr("data-env", data.key)
             .attr("aria-label", "环境：" + data.text + "，点击切换");
+
+        /* 自定义环境用标签哈希色；预设环境清掉内联变量，回到 CSS token */
+        if (color) {
+            $badge[0].style.setProperty("--env", color.fg);
+            $badge[0].style.setProperty("--env-bg", color.bg);
+        } else {
+            $badge[0].style.removeProperty("--env");
+            $badge[0].style.removeProperty("--env-bg");
+        }
+
+        /* 卡片左侧色条走 .domainContainer::before，靠 --env-custom 传色 */
+        const card = domain[0];
+        if (data.key === "custom" && color) {
+            card.style.setProperty("--env-custom", color.dot);
+        } else {
+            card.style.removeProperty("--env-custom");
+        }
     }
 
     function positionEnvPop(badgeEl) {
@@ -215,6 +237,11 @@
         const envBadge = domain.find(".env-badge");
         const rules = savedData.rules || [];
 
+        /* 分组拖拽手柄：只放手柄，不能整卡可拖（否则名称/URL 输入框没法选文字） */
+        domain.find(".domain-head__top").prepend(
+            '<span class="domainDragHandle" title="拖动排序" aria-label="拖动排序">\u28ff</span>'
+        );
+
         const id = savedData.id || util.getNextId($(".domainContainer"), "d");
         domain[0].id = id;
         const saveFunc = util.debounce(createSaveFunction(id), 700);
@@ -287,6 +314,10 @@
                 return;
             }
             chrome.runtime.sendMessage({action: "deleteDomain", id: id});
+            // 顺序表里也要剔除，否则残留 id 会让下次排序把已删的项算进去
+            if (typeof app.dropDomainFromOrder === "function") {
+                app.dropDomainFromOrder(id);
+            }
             domain.css("transition", "none");
             domain.fadeOut(function() {
                 domain.remove();

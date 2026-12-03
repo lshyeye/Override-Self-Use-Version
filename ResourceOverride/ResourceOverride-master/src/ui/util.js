@@ -65,6 +65,33 @@
         checkRequiredField();
     };
 
+    /* 自定义环境的稳定配色。
+       预设环境走 CSS token（返回 null）；自定义标签用字符串哈希 → 固定色相，
+       同一个标签永远是同一个颜色，刷新/导出导入后都不变（不要用随机数）。 */
+    util.envColor = function(key) {
+        const PRESET = { dev: 1, test: 1, daily: 1, pre: 1, prod: 1, "private": 1 };
+        const k = String(key == null ? "" : key);
+        if (PRESET[k] || k === "" || k === "custom") {
+            return null;
+        }
+        const label = k.indexOf("custom:") === 0 ? k.slice(7) : k;
+        if (!label) {
+            return null;
+        }
+
+        let h = 0;
+        for (let i = 0; i < label.length; i++) {
+            h = (h * 31 + label.charCodeAt(i)) % 360;
+        }
+        // 固定 S/L，只让色相变化：浅底 + 深字的对比度才能保持一致。
+        // 用逗号语法而非 CSS Color 4 的空格语法，兼容旧版 Edge/Chrome 的 MV2 环境。
+        return {
+            dot: "hsl(" + h + ", 62%, 46%)",
+            bg: "hsl(" + h + ", 78%, 96%)",
+            fg: "hsl(" + h + ", 55%, 32%)"
+        };
+    };
+
     util.shortenString = function(str, limit) {
         const over = str.length - limit;
         if (over > 0) {

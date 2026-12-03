@@ -23,6 +23,11 @@
     /* storage 是否已读过。两个闸门都必须为 true 才允许把"默认列表"写回库，
        否则启动时若 getDomains 先返回，会用默认值覆盖用户已保存的列表 */
     app.envFilterLoaded = false;
+    /* 分组显示顺序（setting domainOrder）；null = 还没读到 */
+    app.domainOrder = null;
+    app.domainOrderLoaded = false;
+    app.domainOrderLoading = false;
+    let groupMv = null;
     /* 后台是否已实现全局开关协议。background.js 对所有 action 无条件 return true，
        未知 action 的回调永远不会到达（不是“立即回调 undefined”），所以必须靠
        “探测 + 超时”判断，不能靠回调延迟。未探到时不允许点击、也不挂长轮询。 */
@@ -45,12 +50,99 @@
     let globalProbeTimer = null;
     let globalSyncStarted = false;
 
+    /* 分组顺序：getDomains 返回的是 IDB 的 id 字典序，视觉顺序必须显式持久化 */
+    function loadDomainOrder(done) {
+        chrome.runtime.sendMessage({action: "getSetting", setting: "domainOrder"}, function(data) {
+            let list = null;
+            try {
+                const parsed = JSON.parse(data || "null");
+                if (Array.isArray(parsed)) {
+                    list = parsed.filter(function(k) { return typeof k === "string"; });
+                }
+            } catch (e) {
+                list = null;
+            }
+            app.domainOrder = list;          // null = 从没存过，按服务端顺序渲染
+            if (typeof done === "function") { done(); }
+        });
+    }
+
+    function saveDomainOrder(ids) {
+        app.domainOrder = ids.slice();
+        chrome.runtime.sendMessage({
+            action: "setSetting",
+            setting: "domainOrder",
+            value: JSON.stringify(app.domainOrder)
+        });
+    }
+
+    /* 不在顺序表里的 id（新建 / 导入）一律追加到末尾 */
+    function sortDomainsByOrder(domains) {
+        const order = app.domainOrder || [];
+        const idx = {};
+        order.forEach(function(id, i) { idx[id] = i; });
+        return domains.slice().sort(function(a, b) {
+            const ia = idx[a.id];
+            const ib = idx[b.id];
+            if (ia === undefined && ib === undefined) { return 0; }
+            if (ia === undefined) { return 1; }
+            if (ib === undefined) { return -1; }
+            return ia - ib;
+        });
+    }
+
+    function persistDomainOrderFromDom() {
+        const ids = [];
+        $(ui.domainDefs[0]).children(".domainContainer").each(function() {
+            if (this.id) { ids.push(this.id); }
+        });
+        saveDomainOrder(ids);
+        app.skipNextSync = true;             // 别让服务端同步把顺序刷回去
+    }
+
+    app.dropDomainFromOrder = function(id) {
+        if (!Array.isArray(app.domainOrder)) { return; }
+        saveDomainOrder(app.domainOrder.filter(function(x) { return x !== id; }));
+    };
+
+    /* 分组拖拽：复用 moveableRules，但用 class 高亮（background 模式会把卡片刷成透明） */
+    function setupGroupDrag() {
+        if (groupMv) { return; }
+        groupMv = app.moveableRules(ui.domainDefs[0], ".domainDragHandle", {
+            highlight: "class",
+            dragClass: "is-dragging"
+        });
+        groupMv.onMove(persistDomainOrderFromDom);
+    }
+
+    function bindGroupDragHandles() {
+        setupGroupDrag();
+        ui.domainDefs.find(".domainDragHandle").each(function() {
+            if (this.dataset.dragBound) { return; }
+            groupMv.assignHandleListener(this);
+            this.dataset.dragBound = "1";
+        });
+    }
+
     function renderData() {
+        // 顺序还没读回来就先读，否则会先按 id 序渲染、再跳一下
+        if (!app.domainOrderLoaded) {
+            if (!app.domainOrderLoading) {
+                app.domainOrderLoading = true;
+                loadDomainOrder(function() {
+                    app.domainOrderLoading = false;
+                    app.domainOrderLoaded = true;
+                    renderData();
+                });
+            }
+            return;
+        }
+
         app.files = {};
         ui.domainDefs.children().remove();
         chrome.runtime.sendMessage({action: "getDomains"}, function(domains) {
             if (domains.length) {
-                domains.forEach(function(domain) {
+                sortDomainsByOrder(domains).forEach(function(domain) {
                     const domainMarkup = app.createDomainMarkup(domain);
                     ui.domainDefs.append(domainMarkup);
                 });
@@ -70,6 +162,7 @@
             // 分组已渲染，此后才能按真实计数生成"默认筛选项"（是否追加 custom）
             app.domainsLoaded = true;
             refreshAll();
+            bindGroupDragHandles();
         });
     }
 
@@ -384,8 +477,11 @@
             const active = app.envFilter === key;
             const cls = "chip" + (active ? " is-active" : "") + (n === 0 ? " is-zero" : "") +
                 (closable ? " chip--closable" : "");
+            // 自定义环境用标签哈希色（与卡片徽章、左色条同一套颜色）
+            const color = util.envColor(key);
+            const styleAttr = color ? ' style="--env-custom:' + color.dot + '"' : "";
             const button = '<button type="button" class="' + cls + '" data-env="' + key + '"' +
-                ' aria-pressed="' + active + '">' +
+                styleAttr + ' aria-pressed="' + active + '">' +
                 (closable ? '<span class="chip__dot"></span>' : "") +
                 '<span class="chip__label">' + label + '</span>' +
                 '<span class="chip__n">' + n + '</span>' +
@@ -458,8 +554,11 @@
 
         if (available.length) {
             available.forEach(function(key) {
+                const color = util.envColor(key);
                 html += '<button type="button" class="env-add-pop__row" data-add-env="' + key + '">' +
-                    '<span class="env-add-pop__name">' + keyLabel(key) + '</span>' +
+                    '<span class="env-add-pop__name">' +
+                    (color ? '<span class="env-add-pop__dot" style="background:' + color.dot + '"></span>' : "") +
+                    keyLabel(key) + '</span>' +
                     '<span class="env-add-pop__count">' + (counts[key] || 0) + '</span></button>';
             });
         } else {
@@ -784,9 +883,14 @@
             const newDomain = app.createDomainMarkup();
             newDomain.find(".domainMatchInput").val("*");
             ui.domainDefs.append(newDomain);
+            // 新分组追加到顺序表末尾，避免下次排序时它跑到前面
+            if (Array.isArray(app.domainOrder)) {
+                saveDomainOrder(app.domainOrder.concat([newDomain[0].id]));
+            }
             chrome.runtime.sendMessage({action: "saveDomain", data: app.getDomainData(newDomain)});
             app.skipNextSync = true;
             refreshAll();
+            bindGroupDragHandles();
         });
 
         ui.helpBtn.on("click", function() {
