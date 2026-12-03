@@ -129,17 +129,28 @@
         return labels;
     }
 
+    /* label 来自用户输入/导入的 rules.json，插入 innerHTML 前必须完整转义。
+       & 必须最先替换，否则后续实体会被二次转义。 */
+    function escapeHtml(s) {
+        return String(s == null ? "" : s)
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#39;");
+    }
+
     function renderCustomEnvItems() {
         const box = ui.envPop.find(".envPop-custom-list");
         if (!box.length) { return; }
         let html = "";
         collectCustomLabels().forEach(function(label) {
-            const color = util.envColor("custom:" + label);
+            const color = util.envColor("custom:" + label); // 算色用原始 label，不受转义影响
             const dotStyle = color ? ' style="background:' + color.dot + '"' : "";
             html += '<button type="button" class="envPop-item envPop-item--custom" role="option"' +
-                ' data-env="custom" data-custom-label="' + label.replace(/"/g, "&quot;") + '">' +
+                ' data-env="custom" data-custom-label="' + escapeHtml(label) + '">' +
                 '<span class="envPop-cdot"' + dotStyle + '></span>' +
-                '<span class="envPop-clabel">' + label + '</span></button>';
+                '<span class="envPop-clabel">' + escapeHtml(label) + '</span></button>';
         });
         box.html(html);
     }
@@ -159,11 +170,13 @@
         ui.envPop.find(".envPop-item").each(function() {
             const itemEnv = $(this).attr("data-env") || "";
             const itemLabel = ($(this).attr("data-custom-label") || "").trim();
-            // 自定义项只有在 env=custom 且 label 匹配时才算当前项；
-            // 「自定义…」入口本身不能被标为 current
-            const isCurrent = itemEnv === "custom" && itemLabel
-                ? (env === "custom" && itemLabel === envLabel)
-                : (itemLabel ? false : itemEnv === env);
+            // 自定义项按 label 匹配；「自定义…」动作入口（itemLabel 空）永不高亮
+            let isCurrent;
+            if (itemEnv === "custom") {
+                isCurrent = !!itemLabel && env === "custom" && itemLabel === envLabel;
+            } else {
+                isCurrent = itemEnv === env;
+            }
             $(this).toggleClass("is-current", isCurrent)
                 .attr("aria-selected", isCurrent ? "true" : "false");
         });
