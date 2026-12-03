@@ -99,16 +99,71 @@
         currentEnvBadge = null;
     }
 
+    /* 收集当前所有自定义环境 label，供气泡与顶部筛选栏保持同步：
+       来源 = 筛选栏列表里的 custom:<label> + 所有分组已用的 envLabel。
+       两者合并去重（保留首次出现顺序），这样：
+       - 顶部筛选栏新增的环境 → 气泡里能直接选
+       - 分组里已用的环境 → 顶部筛选栏也能被同步（由 devtoolstab.js 的钩子负责） */
+    function collectCustomLabels() {
+        const seen = {};
+        const labels = [];
+        const add = function(label) {
+            label = (label || "").trim();
+            if (!label || seen[label]) { return; }
+            seen[label] = 1;
+            labels.push(label);
+        };
+        // 筛选栏（devtoolstab.js 在运行时已把 app.envFilterList 挂到 app 上）
+        const list = app.envFilterList;
+        if (Array.isArray(list)) {
+            list.forEach(function(key) {
+                if (typeof key === "string" && key.indexOf("custom:") === 0) {
+                    add(key.slice(7));
+                }
+            });
+        }
+        // 所有分组已用的自定义 label
+        $("#domainDefs .domainContainer .domainEnvLabelInput").each(function() {
+            add($(this).val());
+        });
+        return labels;
+    }
+
+    function renderCustomEnvItems() {
+        const box = ui.envPop.find(".envPop-custom-list");
+        if (!box.length) { return; }
+        let html = "";
+        collectCustomLabels().forEach(function(label) {
+            const color = util.envColor("custom:" + label);
+            const dotStyle = color ? ' style="background:' + color.dot + '"' : "";
+            html += '<button type="button" class="envPop-item envPop-item--custom" role="option"' +
+                ' data-env="custom" data-custom-label="' + label.replace(/"/g, "&quot;") + '">' +
+                '<span class="envPop-cdot"' + dotStyle + '></span>' +
+                '<span class="envPop-clabel">' + label + '</span></button>';
+        });
+        box.html(html);
+    }
+
     function showEnvPop(domain, saveFunc, badgeEl) {
         currentEnvDomain = domain;
         currentEnvSaveFunc = saveFunc;
         currentEnvBadge = badgeEl;
 
+        // 每次打开都重建自定义项，保证与筛选栏/其它分组同步
+        renderCustomEnvItems();
+
         const env = domain.find(".domainEnvSelect").val() || "";
+        const envLabel = (domain.find(".domainEnvLabelInput").val() || "").trim();
         ui.envPop.find(".envPop-custom").toggleClass("is-open", env === "custom");
-        ui.envPop.find(".envPopCustomInput").val(domain.find(".domainEnvLabelInput").val() || "");
+        ui.envPop.find(".envPopCustomInput").val(envLabel);
         ui.envPop.find(".envPop-item").each(function() {
-            const isCurrent = ($(this).attr("data-env") || "") === env;
+            const itemEnv = $(this).attr("data-env") || "";
+            const itemLabel = ($(this).attr("data-custom-label") || "").trim();
+            // 自定义项只有在 env=custom 且 label 匹配时才算当前项；
+            // 「自定义…」入口本身不能被标为 current
+            const isCurrent = itemEnv === "custom" && itemLabel
+                ? (env === "custom" && itemLabel === envLabel)
+                : (itemLabel ? false : itemEnv === env);
             $(this).toggleClass("is-current", isCurrent)
                 .attr("aria-selected", isCurrent ? "true" : "false");
         });
@@ -356,6 +411,13 @@
 
     ui.envPop.on("click", ".envPop-item", function() {
         const env = $(this).attr("data-env");
+        const customLabel = ($(this).attr("data-custom-label") || "").trim();
+        // 已存在的自定义环境项：直接套用该 label
+        if (env === "custom" && customLabel) {
+            applyEnv("custom", customLabel);
+            hideEnvPop();
+            return;
+        }
         if (env === "custom") {
             ui.envPop.find(".envPop-custom").addClass("is-open");
             ui.envPop.find(".envPopCustomInput").trigger("focus");
@@ -368,6 +430,10 @@
     ui.envPop.on("click", ".envPopCustomOk", function() {
         const value = (ui.envPop.find(".envPopCustomInput").val() || "").trim();
         applyEnv("custom", value);
+        // 反向同步：新环境加入顶部筛选栏，两处选项保持一致
+        if (value && typeof app.syncCustomEnvToFilter === "function") {
+            app.syncCustomEnvToFilter(value);
+        }
         hideEnvPop();
     });
 

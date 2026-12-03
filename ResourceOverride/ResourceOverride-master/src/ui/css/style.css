@@ -1483,6 +1483,22 @@ body.chip-dragging .chip {
     box-shadow: inset 0 0 0 1.5px var(--env-custom);
 }
 
+/* 动态自定义项：用真实 color dot（稳定哈希色）取代伪元素圆环 */
+.envPop-item.envPop-item--custom::before { display: none; }
+.envPop-item--custom .envPop-cdot {
+    flex: 0 0 auto;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--env-custom);
+}
+.envPop-clabel {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .envPop-item:hover {
     background: var(--brand-tint-2);
 }

@@ -674,6 +674,20 @@
         util.showToast("已添加「" + label + "」筛选项");
     }
 
+    /* 分组气泡里新建/使用的自定义环境 → 静默同步进顶部筛选栏。
+       与 addCustomEnv 的区别：这是被动同步路径，调用方（tabGroup.js）不希望重复 toast 或关弹层。
+       幂等：已存在则直接返回，避免重复 chip。 */
+    app.syncCustomEnvToFilter = function(label) {
+        label = (label || "").trim();
+        if (!label) { return; }
+        const key = "custom:" + label;
+        const list = ensureEnvFilterList();
+        if (list.indexOf(key) > -1) { return; }
+        app.envFilterList = list.concat([key]);
+        saveEnvFilterList();
+        refreshChipsAndFilter();
+    };
+
     function refreshChipsAndFilter() {
         renderChips();
         applyFilter();
