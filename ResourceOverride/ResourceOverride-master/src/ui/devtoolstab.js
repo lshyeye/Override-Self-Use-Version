@@ -388,12 +388,13 @@
     }
 
     /* 记住上次选中的筛选项（"all" 或某个 key）。
-       写入用 JSON.stringify 包一层：原始 key 可能是空串（未标注），直接存空串会被后台当"无值"。 */
+       写入用 JSON.stringify 包一层：原始 key 可能是空串（未标注），直接存空串会被后台当"无值"。
+       注意不能用 app.envFilter || "all" —— 空串是合法 key（未标注），却会被 || 当成 falsy 存成 "all"。 */
     function saveEnvFilterSelected() {
         chrome.runtime.sendMessage({
             action: "setSetting",
             setting: "envFilterSelected",
-            value: JSON.stringify(app.envFilter || "all")
+            value: JSON.stringify(typeof app.envFilter === "string" ? app.envFilter : "all")
         });
     }
 
@@ -761,7 +762,8 @@
     }
 
     function applyFilter() {
-        let filter = app.envFilter || "all";
+        // 空串是合法 key（未标注），不能用 || 兜底，否则点"未标注"会变成"全部"
+        let filter = (typeof app.envFilter === "string") ? app.envFilter : "all";
         // 当前筛选的项若已被删除，自动回「全部」，否则会停在"没有 chip 高亮、也筛不出东西"的状态
         if (filter !== "all" && ensureEnvFilterList().indexOf(filter) === -1) {
             filter = "all";
