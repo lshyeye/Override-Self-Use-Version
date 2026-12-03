@@ -37,7 +37,8 @@
         if (env === "custom") {
             return {key: "custom", text: envLabel || "自定义"};
         }
-        return {key: env, text: ENV_NAMES[env] || env};
+        // hasOwnProperty 防御：env 可能来自手改 JSON，避免 __proto__ / constructor 命中原型链
+        return {key: env, text: Object.prototype.hasOwnProperty.call(ENV_NAMES, env) ? ENV_NAMES[env] : env};
     }
 
     function refreshEnvBadge(domain) {

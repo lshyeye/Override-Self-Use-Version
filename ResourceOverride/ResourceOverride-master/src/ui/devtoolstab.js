@@ -1,7 +1,7 @@
 (function() {
     "use strict";
 
-    /* globals chrome */
+    /* globals chrome, $ */
 
     const app = window.app;
     const ui = app.ui;
@@ -12,6 +12,25 @@
     app.responseHeadersSuggest = app.suggest();
     app.files = {};
     app.skipNextSync = false;
+
+    /* 全局总开关 / 环境筛选：都是内存态，筛选不落库 */
+    app.overridesPaused = false;
+    app.envFilter = "all";
+
+    const ENV_ORDER = ["dev", "test", "daily", "pre", "prod", "private"];
+    const ENV_LABELS = {
+        dev: "开发",
+        test: "测试",
+        daily: "日常",
+        pre: "预发",
+        prod: "生产",
+        "private": "私有",
+        custom: "自定义"
+    };
+
+    let statEl = null;
+    let emptyEl = null;
+    let observerTimer = null;
 
     function renderData() {
         app.files = {};
@@ -35,6 +54,7 @@
             util.getTabResources(function(res) {
                 app.mainSuggest.fillOptions(res);
             });
+            refreshAll();
         });
     }
 
@@ -48,6 +68,266 @@
         });
     }
 
+    /* ==================================================================
+       全局总开关
+       只切类名 / inert / 文案，绝不重建 DOM —— 否则正在输入的框会失焦。
+       也绝不改任何分组或规则的开关状态，“暂停后再恢复”必须原样还原配置。
+       ================================================================== */
+
+    function applyPausedUI(paused) {
+        app.overridesPaused = !!paused;
+        document.body.classList.toggle("overrides-paused", app.overridesPaused);
+
+        const defs = document.getElementById("domainDefs");
+        const addDomain = document.getElementById("addDomain");
+
+        if (app.overridesPaused) {
+            // 焦点若在被冻结区域内，先 blur，否则 inert 会把焦点丢到 body。
+            // 只有这种情况才把焦点搬到总开关；若用户正在别处（如 Options 弹层、
+            // 编辑器）操作，跨窗口同步不能抢走焦点。
+            const active = document.activeElement;
+            const focusWasFrozen = !!active && (
+                (defs && defs.contains(active)) || (addDomain && addDomain.contains(active))
+            );
+            if (focusWasFrozen) {
+                active.blur();
+            }
+            if (defs) { defs.setAttribute("inert", ""); }
+            // 漏了 addDomain，“Add Tab Group” 仍可点，会立刻建组并落库
+            if (addDomain) { addDomain.setAttribute("inert", ""); }
+            if (focusWasFrozen) {
+                const masterSwitch = document.getElementById("masterSwitch");
+                if (masterSwitch) { masterSwitch.focus(); }
+            }
+        } else {
+            // inert 不会自动失效，漏了这里规则区会永久不可编辑
+            if (defs) { defs.removeAttribute("inert"); }
+            if (addDomain) { addDomain.removeAttribute("inert"); }
+        }
+
+        const label = document.getElementById("masterLabel");
+        if (label) {
+            label.textContent = app.overridesPaused ? "全局已暂停" : "全局代理";
+        }
+        const sw = document.getElementById("masterSwitch");
+        if (sw) {
+            sw.setAttribute("aria-checked", app.overridesPaused ? "false" : "true");
+            sw.classList.toggle("is-paused", app.overridesPaused);
+        }
+
+        updateStats();
+    }
+
+    function setupGlobalSyncConnection() {
+        const started = Date.now();
+        chrome.runtime.sendMessage({action: "syncGlobalMe"}, function(state) {
+            if (state && typeof state.paused === "boolean") {
+                applyPausedUI(state.paused);
+            }
+            // 兜底：若该通道尚未实现（立即回调且无 payload），退化成 1s 轮询，
+            // 避免自我续约变成死循环。
+            const elapsed = Date.now() - started;
+            const wait = (elapsed < 100 && !state) ? 1000 : 0;
+            setTimeout(setupGlobalSyncConnection, wait);
+        });
+    }
+
+    /* 覆盖层 top:var(--hdr) —— 顶栏高度变化（换行/窄宽）时回写，覆盖层自动让位 */
+    function syncHdrHeight() {
+        const topbar = document.querySelector(".topbar");
+        if (!topbar) { return; }
+        document.documentElement.style.setProperty("--hdr", topbar.offsetHeight + "px");
+    }
+
+    function setupHdrTracking() {
+        syncHdrHeight();
+        window.addEventListener("resize", syncHdrHeight);
+        if (window.ResizeObserver) {
+            new ResizeObserver(syncHdrHeight).observe(document.querySelector(".topbar"));
+        }
+    }
+
+    /* ==================================================================
+       环境筛选（纯视图过滤：只改 display，绝不碰开关、绝不落库）
+       ================================================================== */
+
+    function getEnvOfCard($card) {
+        return $card.find(".domainEnvSelect").first().val() || "";
+    }
+
+    function ensureStatEl() {
+        if (statEl && document.body.contains(statEl)) {
+            return;
+        }
+        const title = document.getElementById("title");
+        if (!title) { return; }
+        statEl = title.querySelector(".titleStat");
+        if (!statEl) {
+            statEl = document.createElement("p");
+            statEl.className = "titleStat";
+            // S5a 的 CSS 没有这个类；先内联最小样式，下次动 CSS 时抽成 .topbar__meta
+            statEl.style.cssText = "margin:2px 0 0;font-size:11.5px;font-weight:500;" +
+                "color:#64748B;line-height:1.3;white-space:nowrap";
+            title.appendChild(statEl);
+        }
+    }
+
+    function ensureEmptyEl() {
+        const defs = document.getElementById("domainDefs");
+        if (!defs) { return; }
+        if (emptyEl && document.body.contains(emptyEl)) {
+            return;
+        }
+        emptyEl = document.createElement("div");
+        emptyEl.className = "domainFilterEmpty";
+        emptyEl.style.cssText = "display:none;margin-bottom:16px;padding:32px 24px;text-align:center;" +
+            "background:#FFFFFF;border:1px dashed #D8E3E3;border-radius:14px";
+        const text = document.createElement("p");
+        text.textContent = "该筛选条件下没有分组。筛选只影响显示，规则仍按各分组自身的开关生效。";
+        text.style.cssText = "margin:0 0 12px;font-size:12.5px;color:#64748B";
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn";
+        btn.textContent = "查看全部分组";
+        btn.addEventListener("click", function() {
+            app.envFilter = "all";
+            renderChips();
+            applyFilter();
+            updateStats();
+        });
+        emptyEl.appendChild(text);
+        emptyEl.appendChild(btn);
+        defs.appendChild(emptyEl);
+    }
+
+    function renderChips() {
+        const box = document.getElementById("envChips");
+        if (!box) { return; }
+
+        const counts = {};
+        let total = 0;
+        $("#domainDefs .domainContainer").each(function() {
+            const env = getEnvOfCard($(this));
+            counts[env] = (counts[env] || 0) + 1;
+            total++;
+        });
+
+        const keys = ["all"].concat(ENV_ORDER);
+        if (counts.custom) {
+            keys.push("custom");
+        }
+        keys.push("");
+
+        let html = "";
+        keys.forEach(function(key) {
+            const isAll = key === "all";
+            const n = isAll ? total : (counts[key] || 0);
+            let label = ENV_LABELS[key];
+            if (isAll) { label = "全部"; }
+            if (key === "") { label = "未标注"; }
+
+            const active = app.envFilter === key;
+            const cls = "chip" + (active ? " is-active" : "") + (n === 0 ? " is-zero" : "");
+            html += '<button type="button" class="' + cls + '" data-env="' + key + '"' +
+                ' aria-pressed="' + active + '">' +
+                (isAll ? "" : '<span class="chip__dot"></span>') +
+                label + '<span class="chip__n">' + n + '</span></button>';
+        });
+        box.innerHTML = html;
+    }
+
+    function applyFilter() {
+        const filter = app.envFilter || "all";
+        let visible = 0;
+
+        $("#domainDefs .domainContainer").each(function() {
+            const show = filter === "all" || getEnvOfCard($(this)) === filter;
+            // display:none 而不是半透明 —— 半透明会让人怀疑它是不是还在生效
+            $(this).toggleClass("is-hidden", !show).css("display", show ? "" : "none");
+            if (show) { visible++; }
+        });
+
+        const total = $("#domainDefs .domainContainer").length;
+        if (emptyEl) {
+            emptyEl.style.display = (visible === 0 && total > 0) ? "block" : "none";
+        }
+        return visible;
+    }
+
+    function updateStats() {
+        if (!statEl) { return; }
+        const $all = $("#domainDefs .domainContainer");
+        const total = $all.length;
+        const visible = $all.filter(function() {
+            return this.style.display !== "none";
+        }).length;
+        // 生效规则 = 未停用分组下、未停用的规则
+        const activeRules = $all.filter(function() {
+            return !$(this).hasClass("disabled");
+        }).find(".ruleContainer").filter(function() {
+            return !$(this).hasClass("disabled");
+        }).length;
+
+        if (app.overridesPaused) {
+            statEl.textContent = total + " 个分组 · 全部暂停";
+        } else if (app.envFilter === "all") {
+            statEl.textContent = total + " 个分组 · " + activeRules + " 条规则生效";
+        } else {
+            statEl.textContent = "筛选中 " + visible + " / " + total + " 个分组 · " + activeRules + " 条规则生效";
+        }
+    }
+
+    function refreshAll() {
+        ensureStatEl();
+        ensureEmptyEl();
+        renderChips();
+        applyFilter();
+        updateStats();
+    }
+
+    /* 环境变更 / 增删分组后同步 chips 与统计（tabGroup.js 只改 DOM，不发通知） */
+    function watchDomains() {
+        const target = document.getElementById("domainDefs");
+        if (!target || !window.MutationObserver) { return; }
+        const observer = new MutationObserver(function() {
+            if (observerTimer) { clearTimeout(observerTimer); }
+            observerTimer = setTimeout(function() {
+                observerTimer = null;
+                refreshAll();
+            }, 40);
+        });
+        observer.observe(target, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ["data-env"]
+        });
+    }
+
+    /* ==================================================================
+       Options 弹层定位：改成按按钮 rect 动态算，替换 S5a 的 right:0 硬编码
+       ================================================================== */
+
+    function positionOptionsPop() {
+        const pop = ui.optionsPopOver[0];
+        const btn = document.getElementById("optionsBtn");
+        const container = document.getElementById("helpAndOptions");
+        if (!pop || !btn || !container || pop.style.display === "none") { return; }
+
+        const btnRect = btn.getBoundingClientRect();
+        const contRect = container.getBoundingClientRect();
+        const width = pop.offsetWidth;
+
+        let left = btnRect.right - contRect.left - width;
+        const minLeft = 8 - contRect.left;
+        const maxLeft = window.innerWidth - 8 - contRect.left - width;
+        left = Math.max(minLeft, Math.min(left, maxLeft));
+
+        pop.style.left = left + "px";
+        pop.style.right = "auto";
+        pop.style.top = (btnRect.bottom - contRect.top + 8) + "px";
+    }
+
     function init() {
         app.mainSuggest.init();
         app.requestHeadersSuggest.init();
@@ -59,12 +339,55 @@
 
         renderData();
 
+        refreshAll();
+        watchDomains();
+        setupHdrTracking();
+
+        /* ---- 全局总开关 ---- */
+        chrome.runtime.sendMessage({action: "getGlobalOverride"}, function(state) {
+            applyPausedUI(state && state.paused);
+        });
+        setupGlobalSyncConnection();
+
+        ui.masterSwitch.on("click", function() {
+            const paused = !app.overridesPaused;
+            applyPausedUI(paused);                      // 乐观更新
+            chrome.runtime.sendMessage({action: "setGlobalOverride", paused: paused}, function(res) {
+                if (res && res.paused !== paused) {     // 以服务端为准纠正
+                    applyPausedUI(res.paused);
+                }
+            });
+        });
+
+        // 页面休眠/长轮询漏事件时兜底
+        window.addEventListener("focus", function() {
+            chrome.runtime.sendMessage({action: "getGlobalOverride"}, function(state) {
+                if (state) { applyPausedUI(state.paused); }
+            });
+        });
+
+        /* ---- 环境筛选（委托，chips 会被重建） ---- */
+        $(document).on("click", "#envChips .chip", function() {
+            app.envFilter = this.getAttribute("data-env");
+            renderChips();
+            applyFilter();
+            updateStats();
+        });
+
+        /* ---- Options 弹层定位（options.js 的 toggle 已先执行） ---- */
+        $(window).on("click", function(e) {
+            if (e.target.id === "optionsBtn") {
+                positionOptionsPop();
+            }
+        });
+
         ui.addDomainBtn.on("click", function() {
             const newDomain = app.createDomainMarkup();
             newDomain.find(".domainMatchInput").val("*");
             ui.domainDefs.append(newDomain);
             chrome.runtime.sendMessage({action: "saveDomain", data: app.getDomainData(newDomain)});
             app.skipNextSync = true;
+            refreshAll();
         });
 
         ui.helpBtn.on("click", function() {
