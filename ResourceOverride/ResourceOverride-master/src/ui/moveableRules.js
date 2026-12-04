@@ -6,8 +6,11 @@
     /* opts.highlight: "background"（默认，规则行的老行为）| "class"（卡片用，
        避免把卡片背景刷成透明/灰色）
        opts.dragClass: 拖动中的元素要加的类，松手后移除
-       opts.precise: true —— 高度可变的大卡片用。相对父容器按指针位移精确定位，
-       并把占位符高度设成被拖卡片实际高度；规则行(固定高)不用，保持老行为不回归 */
+       opts.precise: true —— 高度可变的大卡片用。除相对定位外，还把占位符高度设成
+       被拖卡片实际高度并固定 left，避免卡片塌陷/横向跳位；规则行(固定高)不需要。
+       两种模式都按「起始 top + 指针位移」相对真实 offsetParent 定位：
+       pageY 是文档坐标，而 absolute 元素的 top 相对最近的 positioned 祖先解析，
+       .domainContainer 加了 position:relative 后两者不再等价，混用会导致拖拽跳位。 */
     function moveableRules(parent, handleSelector, opts) {
         opts = opts || {};
         const highlight = opts.highlight || "background";
@@ -18,14 +21,17 @@
         let children;
         let mouseDown = false;
         let currentMovingEl;
-        let offsetY;
         let currentIndex;
         let grid;
         let onMove = function() {};
-        // precise 模式：拖拽起始时元素相对父容器的 top、鼠标起始 Y、元素自身高度
+        // precise 模式（分组）：拖拽起始时元素相对 parent 的 top、鼠标起始 Y、元素自身高度
         let startTop;
         let startMouseY;
         let dragHeight;
+        // 默认模式（规则行）：parent 是 .overrideRules（静态定位），而 top 实际相对
+        // .domainContainer 解析，所以单独记录相对真实 offsetParent 的起始 top。
+        let startTopOffsetParent;
+        let startMouseYDefault;
         placeholder.className = "sortable-placeholder";
 
         const regetChildren = function() {
@@ -117,10 +123,11 @@
             if (mouseDown) {
                 e.preventDefault();
                 if (precise) {
-                    // 相对父容器用「起始 top + 鼠标位移」，不受页面滚动 / 祖先定位影响。
+                    // 分组：相对 #domainDefs（已有 position:relative）按指针位移精确定位。
                     currentMovingEl.style.top = (startTop + (e.clientY - startMouseY)) + "px";
                 } else {
-                    currentMovingEl.style.top = e.pageY - offsetY + "px";
+                    // 规则行：相对真实 offsetParent（.domainContainer）按指针位移定位。
+                    currentMovingEl.style.top = (startTopOffsetParent + (e.clientY - startMouseYDefault)) + "px";
                 }
                 const mouseParentY = e.clientY - parent.getBoundingClientRect().top;
                 const dropTarget = getElFromGridWithY(mouseParentY);
@@ -177,14 +184,21 @@
             if (!handle || handle.dataset.dragBound) { return; }
             handle.dataset.dragBound = "1";
             const el = getQualifiedChild(handle);
-            const compStyle = window.getComputedStyle(el);
 
             handle.addEventListener("mousedown", function(e) {
                 const boundingRect = el.getBoundingClientRect();
                 mouseDown = true;
                 currentMovingEl = el;
                 currentIndex = getChildIndex(el);
-                offsetY = e.offsetY + parseInt(compStyle["margin-top"]);
+
+                if (!precise) {
+                    // 取真实定位参照系：CSS 中 absolute 元素的 top 相对 offsetParent 的
+                    // padding box 解析，clientTop 是它的 border-top 宽度。
+                    const offsetParentEl = el.offsetParent || document.body;
+                    const offsetParentRect = offsetParentEl.getBoundingClientRect();
+                    startTopOffsetParent = boundingRect.top - offsetParentRect.top - offsetParentEl.clientTop;
+                    startMouseYDefault = e.clientY;
+                }
 
                 if (precise) {
                     // 相对父容器定位：父容器已有 position:relative。
@@ -203,7 +217,7 @@
                 el.parentElement.insertBefore(placeholder, el);
                 el.style.width = boundingRect.width + "px";
                 el.style.height = boundingRect.height + "px";
-                el.style.top = precise ? (startTop + "px") : (e.pageY - offsetY + "px");
+                el.style.top = precise ? (startTop + "px") : (startTopOffsetParent + "px");
                 el.style.opacity = 0.5;
                 if (dragClass) {
                     el.classList.add(dragClass);
