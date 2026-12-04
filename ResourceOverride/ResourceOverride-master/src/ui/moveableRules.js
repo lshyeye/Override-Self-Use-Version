@@ -22,6 +22,8 @@
         let mouseDown = false;
         let currentMovingEl;
         let currentIndex;
+        // 每开始一轮新拖拽自增：让上一轮遗留的占位符删除超时失效（占位符是单例、会被复用）
+        let dragGeneration = 0;
         let grid;
         let onMove = function() {};
         // precise 模式（分组）：拖拽起始时元素相对 parent 的 top、鼠标起始 Y、元素自身高度
@@ -145,36 +147,69 @@
             }
         });
 
-        document.addEventListener("mouseup", function(e) {
+        /* 拖拽收尾的唯一出口：正常 mouseup 与各种中断（窗口外松手、窗口失焦、指针移出
+           文档）都走这里。幂等保护：document 和 window 会收到同一次 mouseup，若清理两遍，
+           第二遍的延时删占位符会误删新一轮拖拽正在用的占位符。 */
+        const finishDrag = function(e) {
             mouseDown = false;
-            if (currentMovingEl) {
-                const mouseParentY = e.clientY - parent.getBoundingClientRect().top;
-                const dropTarget = getElFromGridWithY(mouseParentY) || placeholder;
-                const dropIndex = getChildIndex(dropTarget);
-                if (dropIndex > currentIndex) {
-                    after(parent, currentMovingEl, dropTarget);
-                } else {
-                    parent.insertBefore(currentMovingEl, dropTarget);
-                }
-                // this prevents a reflow from changing scroll position.
-                setTimeout(function() {
-                    remove(placeholder);
-                }, 1);
+            if (!currentMovingEl) {
+                return;
+            }
+            const el = currentMovingEl;
+            currentMovingEl = null; // 先清空，重入 / onMove 回调期间不会出现半清理状态
+            const generation = dragGeneration;
 
-                currentMovingEl.style.position = "";
-                currentMovingEl.style.width = "";
-                currentMovingEl.style.height = "";
-                currentMovingEl.style.opacity = "";
-                currentMovingEl.style.left = "";
-                // 关键：卡片 CSS 是 position:relative，残留的 top/left 会让它相对偏移，
-                // 造成拖完后"大片空白/卡片重叠"。规则行无 relative 所以历史上没暴露。
-                currentMovingEl.style.top = "";
-                if (dragClass) {
-                    currentMovingEl.classList.remove(dragClass);
+            // 有指针坐标（正常 mouseup）时按指针位置投放，行为与原逻辑一致；
+            // 中断场景（blur / mouseleave）没有有效指针，回退到占位符 —— 即取消本次移动，
+            // 恢复拖拽前的顺序，避免把行丢到按 clientY=0 算出来的错误位置。
+            const hasPoint = e && typeof e.clientY === "number";
+            const dropTarget = hasPoint
+                ? (getElFromGridWithY(e.clientY - parent.getBoundingClientRect().top) || placeholder)
+                : placeholder;
+            const dropIndex = getChildIndex(dropTarget);
+            if (dropIndex > currentIndex) {
+                after(parent, el, dropTarget);
+            } else {
+                parent.insertBefore(el, dropTarget);
+            }
+            // this prevents a reflow from changing scroll position.
+            setTimeout(function() {
+                // 期间若已开始新一轮拖拽（占位符被复用），旧超时不得删掉新占位符。
+                if (dragGeneration !== generation) { return; }
+                if (placeholder.parentElement) {
+                    remove(placeholder);
                 }
-                currentMovingEl = null;
-                setBorders();
-                onMove();
+            }, 1);
+
+            el.style.position = "";
+            el.style.width = "";
+            el.style.height = "";
+            el.style.opacity = "";
+            el.style.left = "";
+            // 关键：卡片 CSS 是 position:relative，残留的 top/left 会让它相对偏移，
+            // 造成拖完后"大片空白/卡片重叠"。规则行无 relative 所以历史上没暴露。
+            el.style.top = "";
+            if (dragClass) {
+                el.classList.remove(dragClass);
+            }
+            setBorders();
+            onMove();
+        };
+
+        // document 上的监听保持原有正常拖拽行为；window 上的监听兜住直接派发到 window
+        // 的 mouseup（指针越过文档边界后松手，页面往往只收到 window 级事件）。
+        document.addEventListener("mouseup", finishDrag);
+        window.addEventListener("mouseup", finishDrag);
+        // 在浏览器工具栏/另一窗口松手时，页面可能一个 mouseup 都收不到，用失焦和
+        // 指针真正离开文档兜底，保证元素一定能回到正常文档流。
+        window.addEventListener("blur", function() {
+            finishDrag();
+        });
+        document.addEventListener("mouseleave", function(e) {
+            // mouseleave 不会因子元素切换触发（那是 mouseout）；再判 relatedTarget
+            // 为空，确保只有真正离开窗口才收尾，不误伤拖拽中途经过子元素。
+            if (!e.relatedTarget) {
+                finishDrag();
             }
         });
 
@@ -186,6 +221,10 @@
             const el = getQualifiedChild(handle);
 
             handle.addEventListener("mousedown", function(e) {
+                // 上一次拖拽若因窗口外松手/失焦未收尾，先收尾再开始新的：
+                // 否则 currentMovingEl 被覆盖，前一行会永久残留 opacity/absolute 脱离文档流。
+                finishDrag();
+                dragGeneration++;
                 const boundingRect = el.getBoundingClientRect();
                 mouseDown = true;
                 currentMovingEl = el;
