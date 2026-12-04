@@ -367,6 +367,26 @@
         return keyOfGroup(env, label);
     }
 
+    /* keyOfGroup 的反向映射：某个筛选 key 下新建的分组该存成什么 env/envLabel。
+       与 keyOfGroup 必须互为逆运算，否则新分组会落到别的 chip 底下 */
+    function envDataForFilterKey(key) {
+        if (key === "custom") { return {env: "custom", envLabel: ""}; }
+        if (key.indexOf("custom:") === 0) { return {env: "custom", envLabel: key.slice(7)}; }
+        // 预设 key（dev/test/...）与 "" 未标注都直接落 env
+        return {env: key, envLabel: ""};
+    }
+
+    /* 当前筛选下最后一个可见的分组卡片；没有可见分组时返回 null。
+       用 is-hidden 而不是内联 display：applyFilter 是 class + display 一起写的，
+       读 class 不受浏览器对 style.display 归一化的影响 */
+    function lastVisibleDomainCard() {
+        let anchor = null;
+        $("#domainDefs .domainContainer").each(function() {
+            if (!$(this).hasClass("is-hidden")) { anchor = this; }
+        });
+        return anchor;
+    }
+
     function keyLabel(key) {
         if (key === "all") { return "全部"; }
         if (key === "") { return "未标注"; }
@@ -1033,14 +1053,42 @@
             }
         });
 
+        /* 新增分组：归属「当前筛选环境」，并插到该环境分组的末尾。
+           原来无脑 append + env 留空，在某个环境的筛选下会同时踩两个坑：
+           1. 新分组 env=""（未标注）→ applyFilter 立刻把它 display:none，用户看不到刚建的组
+           2. append 到整个列表末尾 = 「全部」的底部，不是用户眼前的这段环境分组下方，
+              而且 domainOrder 也追加到末尾，刷新后 sortDomainsByOrder 还会把它排回去 */
         ui.addDomainBtn.on("click", function() {
-            const newDomain = app.createDomainMarkup();
+            // 空串是合法 key（未标注），不能用 || 兜底成 all
+            const filter = (typeof app.envFilter === "string") ? app.envFilter : "all";
+            // 由筛选 key 反推新分组的归属；「全部」视图不猜环境，维持未标注
+            const envData = (filter === "all")
+                ? {env: "", envLabel: ""}
+                : envDataForFilterKey(filter);
+
+            const newDomain = app.createDomainMarkup({env: envData.env, envLabel: envData.envLabel});
             newDomain.find(".domainMatchInput").val("*");
-            ui.domainDefs.append(newDomain);
-            // 新分组追加到顺序表末尾，避免下次排序时它跑到前面
-            if (Array.isArray(app.domainOrder)) {
-                saveDomainOrder(app.domainOrder.concat([newDomain[0].id]));
+
+            // 锚点 = 当前筛选下最后一个可见分组；定位不到（该环境下还没有分组）才退回追加末尾
+            const anchor = (filter === "all") ? null : lastVisibleDomainCard();
+            if (anchor) {
+                $(anchor).after(newDomain);
+            } else {
+                ui.domainDefs.append(newDomain);
             }
+
+            // 顺序表必须同步插在锚点之后：只改 DOM 不改 domainOrder，刷新后它会跑回末尾
+            if (Array.isArray(app.domainOrder)) {
+                const order = app.domainOrder.slice();
+                const at = anchor ? order.indexOf(anchor.id) : -1;
+                if (at > -1) {
+                    order.splice(at + 1, 0, newDomain[0].id);
+                } else {
+                    order.push(newDomain[0].id);
+                }
+                saveDomainOrder(order);
+            }
+
             chrome.runtime.sendMessage({action: "saveDomain", data: app.getDomainData(newDomain)});
             app.skipNextSync = true;
             refreshAll();
